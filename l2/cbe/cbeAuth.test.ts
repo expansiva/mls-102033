@@ -251,3 +251,77 @@ describe('provider connection on boot', { concurrency: false }, () => {
     assert.equal(log.includes('secret-code'), false);
   });
 });
+
+describe('session of the project organization (rt338 s2)', { concurrency: false }, () => {
+  type Node = { tag: string; textContent: string; type?: string; style: Record<string, unknown>; children: Node[]; handlers: Record<string, () => void>; setAttribute: () => void; append: (...n: Node[]) => void; addEventListener: (e: string, h: () => void) => void };
+  const original = {
+    window: globalThis.window,
+    document: globalThis.document,
+    history: (globalThis as { history?: unknown }).history,
+    fetch: globalThis.fetch,
+  };
+  afterEach(() => { Object.assign(globalThis, original); });
+
+  function install(lang: string, reply: { statusCode: number; code?: string; orgName?: string }) {
+    const body: Node[] = [];
+    const bodies: Array<Record<string, unknown>> = [];
+    const mk = (tag: string): Node => {
+      const n: Node = {
+        tag, textContent: '', style: {}, children: [], handlers: {},
+        setAttribute: () => undefined,
+        append: (...c: Node[]) => { n.children.push(...c); },
+        addEventListener: (e, h) => { n.handlers[e] = h; },
+      };
+      return n;
+    };
+    Object.assign(globalThis, {
+      history: { replaceState: () => undefined },
+      fetch: async (_url: string, init: { body: string }) => {
+        bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return { ok: true, status: 200, json: async () => reply };
+      },
+      window: { location: { search: '', origin: 'https://102047.collabcodes.com', pathname: '/', hash: '#access_token=a&refresh_token=r' } },
+      document: {
+        documentElement: { lang },
+        getElementById: () => null,
+        createElement: mk,
+        body: { append: (n: Node) => { body.push(n); }, appendChild: (n: Node) => { body.push(n); } },
+      },
+    });
+    const texts = (n: Node): string[] => [n.textContent, ...n.children.flatMap(texts)].filter(Boolean);
+    const buttons = (n: Node): Node[] => [...(n.tag === 'button' ? [n] : []), ...n.children.flatMap(buttons)];
+    return { body, bodies, texts, buttons };
+  }
+
+  test('ORG_NOT_MEMBER shows the organization name and a Switch account button; no org choice, no org_id sent', async () => {
+    const env = install('en', { statusCode: 403, code: 'ORG_NOT_MEMBER', orgName: 'Project Org' });
+    const { establishRuntimeAuthSession } = await loadAuth();
+    assert.equal(await establishRuntimeAuthSession(), false);
+    assert.equal(env.bodies.length, 1);
+    assert.equal('org_id' in env.bodies[0], false);
+    const shown = env.body.flatMap(env.texts);
+    assert.ok(shown.includes('You have no login in this organization: Project Org'));
+    const labels = env.body.flatMap(env.buttons).map((b) => b.textContent);
+    assert.deepEqual(labels, ['Switch account']);
+  });
+
+  test('pt-BR text and the button leaves through the server logout', async () => {
+    const env = install('pt-BR', { statusCode: 403, code: 'ORG_NOT_MEMBER', orgName: 'Org X' });
+    const assigned: string[] = [];
+    (globalThis.window as unknown as { location: Record<string, unknown> }).location.assign = (u: string) => { assigned.push(u); };
+    const { establishRuntimeAuthSession } = await loadAuth();
+    await establishRuntimeAuthSession();
+    assert.ok(env.body.flatMap(env.texts).includes('Você não tem login nesta organização: Org X'));
+    const button = env.body.flatMap(env.buttons)[0];
+    assert.equal(button.textContent, 'Trocar de conta');
+    button.handlers.click();
+    assert.deepEqual(assigned, ['/exec/logout']);
+  });
+
+  test('200 establishes the session without any prompt', async () => {
+    const env = install('en', { statusCode: 200 });
+    const { establishRuntimeAuthSession } = await loadAuth();
+    assert.equal(await establishRuntimeAuthSession(), true);
+    assert.equal(env.body.length, 0);
+  });
+});

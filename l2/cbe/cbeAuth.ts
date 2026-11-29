@@ -24,10 +24,21 @@ const AUTH_BASE_URL = 'https://auth.collab.codes';
 interface AuthSessionResponse {
   statusCode: number;
   code?: string;
-  orgs?: Array<{ id: string; name: string }>;
+  orgName?: string;
 }
 
 type GitProvider = 'github' | 'gitlab';
+
+const SESSION_TEXT = {
+  en: {
+    notMember: 'You have no login in this organization: {org}',
+    switchAccount: 'Switch account',
+  },
+  pt: {
+    notMember: 'Você não tem login nesta organização: {org}',
+    switchAccount: 'Trocar de conta',
+  },
+} as const;
 
 const PROVIDER_TEXT = {
   en: {
@@ -48,6 +59,12 @@ function providerMessage(key: keyof typeof PROVIDER_TEXT.en): string {
   const lang = (document.documentElement?.lang || '').toLowerCase();
   const table = lang.startsWith('pt') ? PROVIDER_TEXT.pt : PROVIDER_TEXT.en;
   return table[key];
+}
+
+function sessionMessage(key: keyof typeof SESSION_TEXT.en, org = ''): string {
+  const lang = (document.documentElement?.lang || '').toLowerCase();
+  const table = lang.startsWith('pt') ? SESSION_TEXT.pt : SESSION_TEXT.en;
+  return table[key].replace('{org}', org);
 }
 
 function showProviderNotice(message: string): void {
@@ -165,30 +182,21 @@ export async function establishRuntimeAuthSession(): Promise<boolean> {
   history.replaceState(null, '', window.location.pathname);
   if (!accessToken) return false;
 
-  const establish = async (orgId?: string): Promise<AuthSessionResponse> => {
+  try {
     const response = await fetch('/exec', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'authSession', access_token: accessToken, refresh_token: refreshToken, ...(orgId ? { org_id: orgId } : {}) }),
+      body: JSON.stringify({ action: 'authSession', access_token: accessToken, refresh_token: refreshToken }),
     });
-    return response.json() as Promise<AuthSessionResponse>;
-  };
-
-  try {
-    const initial = await establish();
-    if (initial.statusCode === 200) return true;
-    if (initial.code !== 'ORG_SELECTION_REQUIRED') {
-      showAuthNotice('Não foi possível estabelecer a sessão. Entre novamente.');
+    const result = await response.json() as AuthSessionResponse;
+    if (result.statusCode === 200) return true;
+    if (result.code === 'ORG_NOT_MEMBER') {
+      showNotMemberNotice(result.orgName ?? '');
       return false;
     }
-    const orgs = Array.isArray(initial.orgs) ? initial.orgs : [];
-    if (!orgs.length) {
-      showAuthNotice('Sua conta não possui uma organização disponível. Solicite acesso ao administrador.');
-      return false;
-    }
-    await chooseOrganization(orgs, establish);
-    return true;
+    showAuthNotice('Não foi possível estabelecer a sessão. Entre novamente.');
+    return false;
   } catch {
     showAuthNotice('Não foi possível estabelecer a sessão. Verifique a conexão e entre novamente.');
     return false;
@@ -219,48 +227,14 @@ function showAuthNotice(message: string): void {
   content.append(retry);
 }
 
-async function chooseOrganization(
-  orgs: Array<{ id: string; name: string }>,
-  establish: (orgId: string) => Promise<AuthSessionResponse>,
-): Promise<void> {
-  const { panel, content } = authPanel(orgs.length === 1
-    ? 'Confirme a organização antes de continuar.'
-    : 'Selecione a organização para esta sessão.');
-  const error = document.createElement('p');
-  error.setAttribute('role', 'alert');
-  const buttons: HTMLButtonElement[] = [];
-  for (const org of orgs) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = org.name;
-    button.style.cssText = 'display:block;margin:8px 0;padding:10px 14px;cursor:pointer;';
-    buttons.push(button);
-    content.append(button);
-  }
-  content.append(error);
-  const retry = document.createElement('button');
-  retry.type = 'button';
-  retry.textContent = 'Entrar novamente';
-  retry.addEventListener('click', () => startCollabLogin());
-  content.append(retry);
-  await new Promise<void>((resolve) => {
-    orgs.forEach((org, index) => buttons[index].addEventListener('click', async () => {
-      buttons.forEach(button => { button.disabled = true; });
-      error.textContent = '';
-      try {
-        const result = await establish(org.id);
-        if (result.statusCode === 200) {
-          panel.remove();
-          resolve();
-          return;
-        }
-        error.textContent = 'Seleção não autorizada. Entre novamente ou solicite acesso.';
-      } catch {
-        error.textContent = 'Não foi possível confirmar a organização. Tente novamente.';
-      }
-      buttons.forEach(button => { button.disabled = false; });
-    }));
-  });
+/** The login has no membership in the project's organization: say which one, and offer another account. */
+function showNotMemberNotice(orgName: string): void {
+  const { content } = authPanel(sessionMessage('notMember', orgName));
+  const switchAccount = document.createElement('button');
+  switchAccount.type = 'button';
+  switchAccount.textContent = sessionMessage('switchAccount');
+  switchAccount.addEventListener('click', () => { void logoutCollab(); });
+  content.append(switchAccount);
 }
 
 export type CollabAuthProvider = 'google';
