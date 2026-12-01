@@ -6,15 +6,18 @@ const USER_DRAFT_TOKEN = 'user';
 /// **collab_i18n_start**
 const message_en = {
   sessionRequired: 'Sign in to open your draft.',
+  draftPreparing: 'Your draft is still being prepared.',
 };
 type MessageType = typeof message_en;
 const messages: Record<string, MessageType> = {
   en: message_en,
   pt: {
     sessionRequired: 'Entre na sua conta para abrir o seu rascunho.',
+    draftPreparing: 'O seu rascunho ainda está sendo preparado.',
   },
   es: {
     sessionRequired: 'Inicie sesión para abrir su borrador.',
+    draftPreparing: 'Su borrador todavía se está preparando.',
   },
 };
 /// **collab_i18n_end**
@@ -127,6 +130,7 @@ function setDraftReadiness(next: DraftReadiness): number {
   }
   if (readinessMirror === next) return readinessGen;
   readinessMirror = next;
+  publishDraftReadiness(next);
   for (const cb of [...readinessListeners]) {
     try {
       cb(next);
@@ -188,6 +192,55 @@ export function takeDraftRecreated(slug: string): DraftRecreated | undefined {
   pendingRecreate = null;
   return reason;
 }
+
+const DRAFT_LEVEL_BLOCKED_EVENT = 'collab-draft-level-blocked';
+const PREPARING_NOTICE_MS = 4000;
+let preparingNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let draftLevelNoticeArmed = false;
+
+/** Nav tabs 1–3 read this attribute. `102041` does not import this module. */
+function publishDraftReadiness(state: DraftReadiness): void {
+  const doc = typeof document !== 'undefined' ? document : undefined;
+  if (!doc || typeof doc.querySelectorAll !== 'function') return;
+  // A nav mounted later reads it on connect.
+  doc.documentElement?.setAttribute('data-draft-readiness', state);
+  doc.querySelectorAll('collab-nav-1').forEach((el) => {
+    el.setAttribute('draft-readiness', state);
+  });
+}
+
+/** Short notice. It leaves on its own. No document: the cause goes to the console. */
+export function showDraftPreparingNotice(): void {
+  const body = typeof document !== 'undefined' ? document.body : null;
+  if (!body || typeof document.createElement !== 'function') {
+    console.error('[studioDraft] draft preparing notice has no document body');
+    return;
+  }
+  document.querySelector('[data-draft-preparing]')?.remove();
+  const el = document.createElement('div');
+  el.setAttribute('data-draft-preparing', '');
+  el.setAttribute('role', 'status');
+  el.textContent = draftText('draftPreparing');
+  el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10000;padding:6px 10px;background:#333;color:#fff;font:13px/1.3 sans-serif;border-radius:4px;pointer-events:none;';
+  body.append(el);
+  const timer = setTimeout(() => {
+    el.remove();
+    if (preparingNoticeTimer === timer) preparingNoticeTimer = undefined;
+  }, PREPARING_NOTICE_MS);
+  preparingNoticeTimer = timer;
+}
+
+function armDraftLevelNotice(): void {
+  if (draftLevelNoticeArmed) return;
+  const doc = typeof document !== 'undefined' ? document : undefined;
+  if (!doc || typeof doc.addEventListener !== 'function') return;
+  draftLevelNoticeArmed = true;
+  doc.addEventListener(DRAFT_LEVEL_BLOCKED_EVENT, () => {
+    showDraftPreparingNotice();
+  });
+}
+
+armDraftLevelNotice();
 
 /** Studio stays open on production. The text is the server `msg`, unchanged. */
 function showDraftEnterFailure(message: string): void {
