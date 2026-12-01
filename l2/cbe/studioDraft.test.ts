@@ -6,13 +6,17 @@ import {
   applyCollabModeNotice,
   applyRecordedModeReply,
   defaultDraftFor,
+  draftReadiness,
   enterDraft,
   isVmDriver,
   loadRecordedMode,
   modeState,
+  rememberCollabMode,
   requestModeChange,
   resolveDefaultDraft,
   sendServiceWorkerMode,
+  startStudioEntry,
+  whenDraftReady,
   type RequestModeChangeDeps,
 } from '/_102033_/l2/cbe/studioDraft.js';
 
@@ -71,6 +75,7 @@ function modeDeps(overrides: Partial<RequestModeChangeDeps> = {}): RequestModeCh
     reportError: (message) => {
       errors.push(message);
     },
+    stillCurrent: () => true,
     ...overrides,
   };
 }
@@ -365,4 +370,100 @@ test('sendServiceWorkerMode rejects when the service worker does not answer', as
     ),
     /timed out/,
   );
+});
+
+test('startStudioEntry applies the interface before draftEnter resolves', async () => {
+  const order: string[] = [];
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const deps = modeDeps({
+    enterDraft: async (_project, slug) => {
+      order.push('draftEnter');
+      const entered = await enterGate;
+      return { ...entered, slug: entered.slug || slug };
+    },
+  });
+  startStudioEntry({
+    ...deps,
+    applyStudioInterface: () => {
+      order.push('interface');
+    },
+  });
+  assert.equal(order[0], 'interface');
+  assert.ok(!order.includes('draftEnter'));
+  assert.equal(draftReadiness(), 'preparing');
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(order.indexOf('interface') < order.indexOf('draftEnter'));
+  const ready = whenDraftReady();
+  releaseEnter({ statusCode: 200, ok: true, slug: 'team-102056' });
+  assert.equal(await ready, true);
+  assert.equal(draftReadiness(), 'ready');
+  assert.deepEqual(deps.calls.filter((c) => c.startsWith('setMode:')), ['setMode:studio']);
+});
+
+test('a failed draftEnter keeps Studio open, SW in production, and shows the notice', async () => {
+  const logged: unknown[][] = [];
+  const origError = console.error;
+  console.error = (...args: unknown[]) => {
+    logged.push(args);
+  };
+  let opened = false;
+  try {
+    const deps = modeDeps({
+      enterDraft: async () => {
+        deps.calls.push('draftEnter');
+        return { statusCode: 503, ok: false, error: 'DRAFT_DOWN' };
+      },
+    });
+    startStudioEntry({
+      ...deps,
+      applyStudioInterface: () => {
+        opened = true;
+      },
+    });
+    assert.equal(opened, true);
+    assert.equal(await whenDraftReady(), false);
+    assert.equal(draftReadiness(), 'failed');
+    assert.equal(opened, true);
+    assert.deepEqual(deps.calls.filter((c) => c.startsWith('setMode:')), []);
+    assert.deepEqual(deps.errors, ['DRAFT_DOWN']);
+    assert.ok(
+      logged.some((args) => args.some((arg) => String(arg).includes('DRAFT_DOWN'))),
+      'showDraftEnterFailure logs the server cause',
+    );
+  } finally {
+    console.error = origError;
+  }
+});
+
+test('leaving during draftEnter does not setMode studio when the reply arrives', async () => {
+  let current = true;
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const deps = modeDeps({
+    stillCurrent: () => current,
+    enterDraft: async () => enterGate,
+  });
+  startStudioEntry({
+    ...deps,
+    applyStudioInterface: () => undefined,
+  });
+  const waiting = whenDraftReady();
+  current = false;
+  releaseEnter({ statusCode: 200, ok: true, slug: 'team-102056' });
+  assert.equal(await waiting, false);
+  assert.equal(draftReadiness(), 'idle');
+  assert.deepEqual(deps.calls.filter((c) => c.startsWith('setMode:')), []);
+});
+
+test('a mode adopted from the service worker sets the readiness: studio with a draft is ready, production is idle', () => {
+  rememberCollabMode({ mode: 'studio', project: 102047, draft: 'team-102047' });
+  assert.equal(draftReadiness(), 'ready');
+  rememberCollabMode({ mode: 'production' });
+  assert.equal(draftReadiness(), 'idle');
 });

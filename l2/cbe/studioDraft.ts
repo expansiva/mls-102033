@@ -81,6 +81,86 @@ export interface RequestModeChangeDeps {
   enterDraft: (project: number, slug: string) => Promise<DraftEnterResponse>;
   sendToServiceWorker: (message: ServiceWorkerSetModeMessage) => Promise<unknown>;
   reportError: (message: string) => void;
+  /** After `enterDraft`, before `sendToServiceWorker`: false means this tab already left. */
+  stillCurrent?: () => boolean;
+}
+
+export type DraftReadiness = 'idle' | 'preparing' | 'ready' | 'failed';
+
+let readinessMirror: DraftReadiness = 'idle';
+let readinessGen = 0;
+const readinessListeners = new Set<(state: DraftReadiness) => void>();
+let readyWaiters: Array<(ok: boolean) => void> = [];
+
+export function draftReadiness(): DraftReadiness {
+  return readinessMirror;
+}
+
+export function onDraftReadiness(cb: (state: DraftReadiness) => void): () => void {
+  readinessListeners.add(cb);
+  return () => {
+    readinessListeners.delete(cb);
+  };
+}
+
+/** true = ready; false = failed, left, or never started. */
+export function whenDraftReady(): Promise<boolean> {
+  if (readinessMirror === 'ready') return Promise.resolve(true);
+  if (readinessMirror === 'preparing') {
+    return new Promise((resolve) => {
+      readyWaiters.push(resolve);
+    });
+  }
+  return Promise.resolve(false);
+}
+
+function isCurrent(deps: RequestModeChangeDeps): boolean {
+  return deps.stillCurrent ? deps.stillCurrent() : true;
+}
+
+function setDraftReadiness(next: DraftReadiness): number {
+  if (next === 'preparing') {
+    readinessGen += 1;
+    const stale = readyWaiters;
+    readyWaiters = [];
+    for (const waiter of stale) waiter(false);
+  }
+  if (readinessMirror === next) return readinessGen;
+  readinessMirror = next;
+  for (const cb of [...readinessListeners]) {
+    try {
+      cb(next);
+    } catch (err) {
+      console.error('[studioDraft] onDraftReadiness listener failed:', errorText(err));
+    }
+  }
+  if (next !== 'preparing') {
+    const waiters = readyWaiters;
+    readyWaiters = [];
+    const ok = next === 'ready';
+    for (const waiter of waiters) waiter(ok);
+  }
+  return readinessGen;
+}
+
+export interface StartStudioEntryDeps extends RequestModeChangeDeps {
+  applyStudioInterface: () => void;
+}
+
+/**
+ * Paints the Studio, then prepares the draft in the background.
+ * Returns before `draftEnter` resolves.
+ */
+export function startStudioEntry(deps: StartStudioEntryDeps): void {
+  if (!Number.isInteger(deps.project) || deps.project < 1) {
+    deps.reportError(`[shell] setMode: project is not available (${deps.project})`);
+    return;
+  }
+  deps.applyStudioInterface();
+  void requestModeChange('production', 'studio', deps).then(undefined, (err: unknown) => {
+    console.error('[studioDraft] requestModeChange failed:', errorText(err));
+    if (isCurrent(deps)) setDraftReadiness('failed');
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -109,7 +189,7 @@ export function takeDraftRecreated(slug: string): DraftRecreated | undefined {
   return reason;
 }
 
-/** The Studio did not open. The text is the server `msg`, unchanged. */
+/** Studio stays open on production. The text is the server `msg`, unchanged. */
 function showDraftEnterFailure(message: string): void {
   const body = typeof document !== 'undefined' ? document.body : null;
   if (!body || typeof document.querySelector !== 'function') {
@@ -301,6 +381,9 @@ export function rememberCollabMode(state: CollabModeState): void {
   if (typeof state.project === 'number') next.project = state.project;
   if (next.mode === 'studio' && typeof state.draft === 'string' && state.draft.length > 0) next.draft = state.draft;
   modeMirror = next;
+  // A tab born in a studio the service worker already holds (reload, another tab) has a ready draft.
+  if (next.mode === 'production') setDraftReadiness('idle');
+  else if (next.draft !== undefined) setDraftReadiness('ready');
 }
 
 function collabModeStateFromReply(reply: unknown): CollabModeState | null {
@@ -371,7 +454,9 @@ export async function loadRecordedMode(deps: LoadRecordedModeDeps): Promise<Coll
 /**
  * Studio: `draftEnter`, then `{action:'setMode', mode:'studio', project, draft}`.
  * Production: only `{action:'setMode', mode:'production'}`.
- * A service-worker `"Error: …"` leaves the mode unchanged.
+ * A service-worker `"Error: …"` leaves the service-worker mode unchanged.
+ * After `enterDraft`, `stillCurrent` false skips `setMode studio` and, if this
+ * prepare is still the active one, sets readiness to `idle`.
  */
 export async function requestModeChange(
   current: CollabRunMode,
@@ -379,25 +464,35 @@ export async function requestModeChange(
   deps: RequestModeChangeDeps,
 ): Promise<{ mode: CollabRunMode }> {
   let message: ServiceWorkerSetModeMessage;
+  let prepareGen = 0;
   if (next === 'production') {
+    if (isCurrent(deps)) setDraftReadiness('idle');
     message = { action: 'setMode', mode: 'production' };
   } else {
     if (!Number.isInteger(deps.project) || deps.project < 1) {
       deps.reportError(`[shell] setMode: project is not available (${deps.project})`);
+      if (isCurrent(deps)) setDraftReadiness('failed');
       return { mode: current };
     }
+    prepareGen = setDraftReadiness('preparing');
     let slug: string;
     try {
       slug = await deps.resolveDraft(deps.project);
     } catch (err) {
       deps.reportError(`[shell] setMode: draft slug failed: ${errorText(err)}`);
+      if (isCurrent(deps) && readinessGen === prepareGen) setDraftReadiness('failed');
       return { mode: current };
     }
     if (!isDraftRequest(slug)) {
       deps.reportError(`[shell] setMode: draft slug is invalid: ${slug}`);
+      if (isCurrent(deps) && readinessGen === prepareGen) setDraftReadiness('failed');
       return { mode: current };
     }
     const entered = await deps.enterDraft(deps.project, slug);
+    if (!isCurrent(deps)) {
+      if (readinessGen === prepareGen) setDraftReadiness('idle');
+      return { mode: current };
+    }
     if (!entered.ok || !entered.slug) {
       if (entered.statusCode === 401 && entered.error === 'draft.session_required') {
         deps.reportError(draftText('sessionRequired'));
@@ -408,27 +503,40 @@ export async function requestModeChange(
         if (entered.statusCode === 503) console.error('[studioDraft] draftEnter 503 had no server msg');
         deps.reportError(`[shell] draftEnter failed: ${entered.statusCode}`);
       }
+      if (readinessGen === prepareGen) setDraftReadiness('failed');
       return { mode: current };
     }
     message = { action: 'setMode', mode: 'studio', project: deps.project, draft: entered.slug };
+  }
+  if (!isCurrent(deps)) {
+    if (next === 'studio' && readinessGen === prepareGen) setDraftReadiness('idle');
+    return { mode: current };
   }
   let reply: unknown;
   try {
     reply = await deps.sendToServiceWorker(message);
   } catch (err) {
     deps.reportError(`[shell] setMode: ${errorText(err)}`);
+    if (next === 'studio' && isCurrent(deps) && readinessGen === prepareGen) setDraftReadiness('failed');
+    return { mode: current };
+  }
+  if (!isCurrent(deps)) {
+    if (next === 'studio' && readinessGen === prepareGen) setDraftReadiness('idle');
     return { mode: current };
   }
   if (typeof reply === 'string') {
     deps.reportError(reply);
+    if (next === 'studio' && readinessGen === prepareGen) setDraftReadiness('failed');
     return { mode: current };
   }
   const parsed = collabModeStateFromReply(reply);
   if (!parsed || parsed.mode !== next) {
     deps.reportError('[shell] setMode: unexpected service worker reply');
+    if (next === 'studio' && readinessGen === prepareGen) setDraftReadiness('failed');
     return { mode: current };
   }
   rememberCollabMode(parsed);
+  if (next === 'studio') setDraftReadiness('ready');
   return { mode: next };
 }
 

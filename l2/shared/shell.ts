@@ -77,7 +77,9 @@ import {
   requestModeChange,
   resolveDefaultDraftFromMls,
   sendServiceWorkerMode,
+  startStudioEntry,
   type CollabRunMode,
+  type ServiceWorkerSetModeMessage,
 } from '/_102033_/l2/cbe/studioDraft.js';
 import { contentPageGenomeToPreserve } from '/_102033_/l2/shared/contentPageGenomePreserve.js';
 import {
@@ -295,8 +297,8 @@ export class CollabAuraShell extends LitElement {
   private structureUpgradeFailed = false;
   private studioModeOn = false;
   private structureUpgradeAttempted = false;
-  // Bumped when a service-worker broadcast arrives, so an in-flight setMode does not
-  // apply a stale reply over the mode the other tabs already published.
+  // Bumped when this tab commits a mode or a service-worker broadcast arrives, so an
+  // in-flight draftEnter does not setMode studio after we left.
   private modeEpoch = 0;
   // Set once this tab asks for a mode, so the boot `getMode` does not paint over it.
   private modeChosenLocally = false;
@@ -875,15 +877,29 @@ export class CollabAuraShell extends LitElement {
       return;
     }
     this.modeChosenLocally = true;
+    this.modeEpoch += 1;
     const epoch = this.modeEpoch;
-    const outcome = await requestModeChange(this.getMode(), mode, {
+    const stillCurrent = () => epoch === this.modeEpoch;
+    const deps = {
       project: siteProjectFromBoot(this.bootConfig),
       resolveDraft: resolveDefaultDraftFromMls,
-      enterDraft: (project, slug) => enterDraft(project, slug, { postExec: postDraftEnter }),
-      sendToServiceWorker: (message) => sendServiceWorkerMode(message),
-      reportError: (message) => console.error(message),
-    });
-    if (epoch !== this.modeEpoch) return;
+      enterDraft: (project: number, slug: string) => enterDraft(project, slug, { postExec: postDraftEnter }),
+      sendToServiceWorker: (message: ServiceWorkerSetModeMessage) => sendServiceWorkerMode(message),
+      reportError: (message: string) => console.error(message),
+      stillCurrent,
+    };
+    if (mode === 'studio') {
+      startStudioEntry({
+        ...deps,
+        applyStudioInterface: () => {
+          void this.applyStudioInterface(true);
+        },
+      });
+      return;
+    }
+    void this.applyStudioInterface(false);
+    const outcome = await requestModeChange(this.getMode(), 'production', deps);
+    if (!stillCurrent()) return;
     const wantOn = outcome.mode === 'studio';
     if (wantOn === this.studioModeOn) return;
     void this.applyStudioInterface(wantOn);
