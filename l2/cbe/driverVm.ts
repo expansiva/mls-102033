@@ -22,6 +22,7 @@
 // window.mls is up — never with a static import.
 
 import { mimeOf } from '/_102033_/l2/cbe/studioAssets.js';
+import { activeDraft, draftReadiness, showDraftPreparingNotice, whenDraftReady } from '/_102033_/l2/cbe/studioDraft.js';
 
 const EXEC_URL = '/exec';
 /** Same-origin page that shows one source file — see getUrl. */
@@ -89,11 +90,13 @@ function blobFromBase64(encoded: string, extension: string): Blob {
   return new Blob([bytes], { type: mimeOf(ext) });
 }
 
-async function execAction<T>(action: string, payload: Record<string, unknown>): Promise<T> {
+async function execAction<T>(action: string, payload: Record<string, unknown>, draft?: string): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (draft) headers['x-collab-draft'] = draft;
   const response = await fetch(EXEC_URL, {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ action, ...payload }),
   });
   if (!response.ok) {
@@ -355,7 +358,7 @@ function splitUpload(project: number, uploadId: string, text: string): string[] 
  * Parts in order, then one setContents that names the upload and nothing else.
  * A refused part stops this file only. Returns the reason, or null when it was sent.
  */
-async function sendUpload(project: number, file: IVmUploadFile, comments: string | null): Promise<string | null> {
+async function sendUpload(project: number, file: IVmUploadFile, comments: string | null, draft?: string): Promise<string | null> {
   const uploadId = crypto.randomUUID();
   const parts = splitUpload(project, uploadId, file.encoded);
   const tell = (part: number, total: number, done: boolean, failed = false): void => {
@@ -376,7 +379,7 @@ async function sendUpload(project: number, file: IVmUploadFile, comments: string
         index,
         total: parts.length,
         data: parts[index],
-      });
+      }, draft);
       if (rc.statusCode !== 200) {
         const reason = `setContents: ${file.shortPath} part ${index + 1}/${parts.length} refused: ${rc.msg || 'error'}; not sent`;
         console.error(reason);
@@ -398,7 +401,7 @@ async function sendUpload(project: number, file: IVmUploadFile, comments: string
       files: [{ shortPath: file.shortPath, uploadId, encoding: file.encoding, sha256: file.sha256 }],
       deletes: [],
       comments,
-    });
+    }, draft);
     if (rc.statusCode !== 200) {
       const reason = `setContents: ${file.shortPath} refused: ${rc.msg || 'error'}; not sent`;
       console.error(reason);
@@ -458,6 +461,23 @@ function planSetContentsBatches(
   return { batches, oversized };
 }
 
+interface IDraftWriteAllowed {
+  ok: true;
+  draft?: string;
+}
+
+/** `preparing` waits. Only `failed` refuses. `idle` writes now: `whenDraftReady()` is false there too. */
+async function allowDraftWrite(): Promise<IDraftWriteAllowed | { ok: false }> {
+  if (draftReadiness() === 'preparing') await whenDraftReady();
+  if (draftReadiness() === 'failed') {
+    console.error('[driverVm] setContents refused: draft failed');
+    showDraftPreparingNotice();
+    return { ok: false };
+  }
+  const draft = activeDraft();
+  return draft ? { ok: true, draft } : { ok: true };
+}
+
 export class DriverVm extends mls.stor.others.DriverIOBase {
 
   /**
@@ -514,6 +534,9 @@ export class DriverVm extends mls.stor.others.DriverIOBase {
 
   public setContents = async (project: number, fileInfos: mls.stor.IFileInfo[], comments: string | null): Promise<boolean> => {
     if (fileInfos.length === 0) return true;
+    const allowed = await allowDraftWrite();
+    if (!allowed.ok) return false;
+    const draft = allowed.draft;
     const files: IVmFilePayload[] = [];
     const deletes: string[] = [];
 
@@ -572,7 +595,7 @@ export class DriverVm extends mls.stor.others.DriverIOBase {
           files: batch.files,
           deletes: batch.deletes,
           comments,
-        });
+        }, draft);
         if (rc.statusCode !== 200) {
           console.error(`setContents: batch ${index + 1}/${batches.length} refused: ${rc.msg || 'error'}; ${unsent} file(s) not sent`);
           return false;
@@ -585,7 +608,7 @@ export class DriverVm extends mls.stor.others.DriverIOBase {
     }
     // Each large file is its own request, after the small ones, so a refusal does not drop them.
     for (const file of uploads) {
-      const reason = await sendUpload(project, file, comments);
+      const reason = await sendUpload(project, file, comments, draft);
       if (reason) refused.push(reason);
     }
     const messages: string[] = [];

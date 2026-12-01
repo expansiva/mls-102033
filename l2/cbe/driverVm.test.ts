@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { draftReadiness, rememberCollabMode, requestModeChange } from '/_102033_/l2/cbe/studioDraft.js';
 
 const MAX_BODY = 2 * 1024 * 1024;
 
@@ -657,5 +658,185 @@ test('st80: getContents devolve Blob com os 256 bytes do base64', async () => {
     assert.deepEqual([...actual], [...bytes]);
   } finally {
     fetchMock.restore();
+  }
+});
+
+function draftHeader(init?: RequestInit): string | null {
+  const headers = init?.headers;
+  if (!headers || headers instanceof Headers || Array.isArray(headers)) return null;
+  return headers['x-collab-draft'] ?? null;
+}
+
+function installNoticeDocument(): { texts: () => string[]; restore: () => void } {
+  const created: Array<{ attrs: Map<string, string>; textContent: string; remove: () => void }> = [];
+  const previous = globalThis.document;
+  const documentMock = {
+    documentElement: { lang: 'en', setAttribute() { } },
+    body: { append(el: { textContent: string }) { created.push(el as typeof created[number]); } },
+    createElement() {
+      const attrs = new Map<string, string>();
+      const el = {
+        attrs,
+        textContent: '',
+        style: { cssText: '' },
+        setAttribute(name: string, value: string) { attrs.set(name, value); },
+        remove() {
+          const index = created.indexOf(el);
+          if (index >= 0) created.splice(index, 1);
+        },
+      };
+      return el;
+    },
+    querySelector(selector: string) {
+      const name = selector.match(/\[([^\]]+)\]/)?.[1];
+      if (!name) return null;
+      return created.find((el) => el.attrs.has(name)) ?? null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener() { },
+  };
+  (globalThis as { document: unknown }).document = documentMock;
+  return {
+    texts: () => created.map((el) => el.textContent),
+    restore() {
+      if (previous === undefined) delete (globalThis as { document?: unknown }).document;
+      else globalThis.document = previous;
+    },
+  };
+}
+
+test('st83: escrita durante o preparo só sai depois do pronto, com a marca do rascunho', async () => {
+  rememberCollabMode({ mode: 'production' });
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const sent: Array<{ body: string; draft: string | null }> = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ body: String(init?.body ?? ''), draft: draftHeader(init) });
+    return { ok: true, status: 200, json: async () => ({ statusCode: 200 }) } as Response;
+  }) as typeof fetch;
+  try {
+    const DriverVm = await loadDriver();
+    const change = requestModeChange('production', 'studio', {
+      project: 102047,
+      resolveDraft: async () => 'team-102047',
+      enterDraft: async () => enterGate,
+      sendToServiceWorker: async (message) => (
+        message.mode === 'studio'
+          ? { mode: 'studio', project: message.project, draft: message.draft }
+          : { mode: 'production' }
+      ),
+      reportError: (message) => { console.error(message); },
+    });
+    assert.equal(draftReadiness(), 'preparing');
+    let settled = false;
+    const pending = new DriverVm().setContents(102047, [fileOf('page', 'export const n = 1;\n')], 'save').then((saved) => {
+      settled = true;
+      return saved;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(settled, false);
+    assert.equal(sent.length, 0);
+    releaseEnter({ statusCode: 200, ok: true, slug: 'team-102047' });
+    const saved = await pending;
+    await change;
+    assert.equal(saved, true);
+    assert.equal(draftReadiness(), 'ready');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].draft, 'team-102047');
+    const payload = posted(sent[0].body);
+    assert.equal(payload.action, 'setContents');
+    assert.equal(payload.files?.[0]?.content, 'export const n = 1;\n');
+  } finally {
+    globalThis.fetch = previousFetch;
+    rememberCollabMode({ mode: 'production' });
+  }
+});
+
+test('st83: escrita durante o preparo é recusada se o rascunho falha, sem POST', async () => {
+  rememberCollabMode({ mode: 'production' });
+  const notice = installNoticeDocument();
+  const logged: string[] = [];
+  const previousError = console.error;
+  console.error = (...args: unknown[]) => { logged.push(args.map((part) => String(part)).join(' ')); };
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug?: string; error?: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug?: string; error?: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const sent: string[] = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    sent.push('sent');
+    return { ok: true, status: 200, json: async () => ({ statusCode: 200 }) } as Response;
+  }) as typeof fetch;
+  try {
+    const DriverVm = await loadDriver();
+    const change = requestModeChange('production', 'studio', {
+      project: 102047,
+      resolveDraft: async () => 'team-102047',
+      enterDraft: async () => enterGate,
+      sendToServiceWorker: async () => ({ mode: 'production' }),
+      reportError: () => { },
+    });
+    assert.equal(draftReadiness(), 'preparing');
+    const pending = new DriverVm().setContents(102047, [fileOf('page', 'export const n = 1;\n')], null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(sent.length, 0);
+    releaseEnter({ statusCode: 503, ok: false, error: 'DRAFT_DOWN' });
+    const saved = await pending;
+    await change;
+    assert.equal(saved, false);
+    assert.equal(sent.length, 0);
+    assert.equal(draftReadiness(), 'failed');
+    assert.ok(logged.some((line) => line.includes('[driverVm] setContents refused: draft failed')));
+    assert.ok(notice.texts().includes('Your draft is still being prepared.'));
+  } finally {
+    console.error = previousError;
+    notice.restore();
+    globalThis.fetch = previousFetch;
+    rememberCollabMode({ mode: 'production' });
+  }
+});
+
+test('st83: sair durante o preparo não recusa a escrita; idle grava sem a marca', async () => {
+  rememberCollabMode({ mode: 'production' });
+  let current = true;
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const sent: Array<{ draft: string | null }> = [];
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ draft: draftHeader(init) });
+    return { ok: true, status: 200, json: async () => ({ statusCode: 200 }) } as Response;
+  }) as typeof fetch;
+  try {
+    const DriverVm = await loadDriver();
+    const change = requestModeChange('production', 'studio', {
+      project: 102047,
+      stillCurrent: () => current,
+      resolveDraft: async () => 'team-102047',
+      enterDraft: async () => enterGate,
+      sendToServiceWorker: async () => ({ mode: 'studio', project: 102047, draft: 'team-102047' }),
+      reportError: () => { },
+    });
+    assert.equal(draftReadiness(), 'preparing');
+    const pending = new DriverVm().setContents(102047, [fileOf('page', 'export const n = 1;\n')], null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(sent.length, 0);
+    current = false;
+    releaseEnter({ statusCode: 200, ok: true, slug: 'team-102047' });
+    const saved = await pending;
+    await change;
+    assert.equal(saved, true);
+    assert.equal(draftReadiness(), 'idle');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].draft, null);
+  } finally {
+    globalThis.fetch = previousFetch;
+    rememberCollabMode({ mode: 'production' });
   }
 });
