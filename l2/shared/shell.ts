@@ -29,6 +29,7 @@ import {
   getNextRuntimeLanguage,
   getRuntimeLanguage,
   listRuntimeLanguages,
+  seedSavedUserLanguage,
   setRuntimeLanguage,
 } from '/_102033_/l2/shared/languageRuntime.js';
 import {
@@ -363,6 +364,7 @@ export class CollabAuraShell extends LitElement {
     }
 
     this.bootConfig = window.collabBoot;
+    seedSavedUserLanguage(this.readUserSettings());
     applyBootLanguage(this.listLanguages());
     this.resolvedDevice = this.resolveDevice();
     this.mobilePane = initialMobilePane(window.location.pathname, this.bootConfig.basePath);
@@ -1293,6 +1295,14 @@ export class CollabAuraShell extends LitElement {
       }
     }
     return [1, 2, 3];
+  }
+
+  private readUserSettings(): string | null {
+    try {
+      return localStorage.getItem('userSettings');
+    } catch {
+      return null;
+    }
   }
 
   private listLanguages(): string[] {

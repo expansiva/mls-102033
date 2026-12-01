@@ -8,7 +8,9 @@ import {
   getNextRuntimeLanguage,
   getRuntimeLanguage,
   listRuntimeLanguages,
+  readSavedUserLanguage,
   resolveRuntimeLanguage,
+  seedSavedUserLanguage,
   setRuntimeLanguage,
 } from '/_102033_/l2/shared/languageRuntime.js';
 
@@ -87,6 +89,46 @@ test('boot: no configured language leaves the document untouched and does not th
   const runtimeDocument = bootDocument('pt-BR');
   assert.equal(applyBootLanguage([], runtimeDocument), undefined);
   assert.equal(runtimeDocument.documentElement.lang, 'pt-BR');
+});
+
+test('saved user language: reads userSettings and ignores blank and broken JSON', () => {
+  assert.equal(readSavedUserLanguage('{"language":"pt-BR"}'), 'pt-BR');
+  assert.equal(readSavedUserLanguage('{"language":"default"}'), 'default');
+  assert.equal(readSavedUserLanguage('{"language":"  "}'), undefined);
+  assert.equal(readSavedUserLanguage('{}'), undefined);
+  assert.equal(readSavedUserLanguage('not json'), undefined);
+  assert.equal(readSavedUserLanguage(null), undefined);
+});
+
+test('boot: the saved user language seeds an empty document and survives with no configured language', () => {
+  const runtimeDocument = bootDocument('');
+  assert.equal(seedSavedUserLanguage('{"language":"pt-BR"}', runtimeDocument), 'pt-BR');
+  assert.equal(applyBootLanguage([], runtimeDocument), undefined);
+  assert.equal(runtimeDocument.documentElement.lang, 'pt-BR');
+});
+
+test('boot: the saved user language is resolved against configured languages', () => {
+  const both = bootDocument('');
+  seedSavedUserLanguage('{"language":"pt-BR"}', both);
+  assert.equal(applyBootLanguage(['en', 'pt'], both), 'pt');
+  const onlyEn = bootDocument('');
+  seedSavedUserLanguage('{"language":"pt-BR"}', onlyEn);
+  assert.equal(applyBootLanguage(['en'], onlyEn), 'en');
+});
+
+test('boot: a saved "default" follows the browser language; no saved choice changes nothing', () => {
+  const byBrowser = bootDocument('');
+  assert.equal(seedSavedUserLanguage('{"language":"default"}', byBrowser, 'pt-BR'), 'pt-BR');
+  assert.equal(byBrowser.documentElement.lang, 'pt-BR');
+  const untouched = bootDocument('');
+  assert.equal(seedSavedUserLanguage(null, untouched, 'pt-BR'), undefined);
+  assert.equal(untouched.documentElement.lang, '');
+});
+
+test('boot: an explicit html lang wins over the saved user language', () => {
+  const runtimeDocument = bootDocument('en');
+  assert.equal(seedSavedUserLanguage('{"language":"pt-BR"}', runtimeDocument), undefined);
+  assert.equal(runtimeDocument.documentElement.lang, 'en');
 });
 
 test('the spa and pwa templates carry no lang on the html tag', () => {

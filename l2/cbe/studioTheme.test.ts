@@ -6,11 +6,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   APP_THEME_ATTR,
+  APP_THEME_KEY,
   STUDIO_THEME_KEY,
   enterStudioTheme,
+  getAppThemeChoice,
   getStudioTheme,
+  getStudioThemeChoice,
   isStudioThemeActive,
   leaveStudioTheme,
+  setAppTheme,
   setStudioTheme,
   type IThemeRoot,
   type IThemeStorage,
@@ -98,4 +102,32 @@ test('leaving without entering keeps the app as it is', () => {
   const root = fakeRoot(true);
   leaveStudioTheme(root);
   assert.equal(getStudioTheme(root), 'dark');
+});
+
+test('studio "system" follows the OS preference and is remembered as system', () => {
+  const root = fakeRoot(false);
+  const storage = fakeStorage();
+  enterStudioTheme(root, storage);
+  assert.equal(setStudioTheme('system', root, storage, () => 'dark'), 'dark');
+  assert.equal(storage.data[STUDIO_THEME_KEY], 'system');
+  assert.equal(getStudioThemeChoice(storage), 'system');
+  leaveStudioTheme(root);
+  assert.equal(getStudioTheme(root), 'light');
+  const again = fakeRoot(false);
+  enterStudioTheme(again, storage, () => 'dark');
+  assert.equal(getStudioTheme(again), 'dark');
+});
+
+test('app theme: saves the key bootstrap reads and paints now', () => {
+  const root = fakeRoot(true);
+  const storage = fakeStorage();
+  assert.equal(getAppThemeChoice(storage), 'system');
+  assert.equal(setAppTheme('light', root, storage), 'light');
+  assert.equal(storage.data[APP_THEME_KEY], 'light');
+  assert.equal(root.classes.has('dark'), false);
+  assert.equal(root.attrs.has('data-theme'), false);
+  assert.equal(setAppTheme('system', root, storage, () => 'dark'), 'dark');
+  assert.equal(storage.data[APP_THEME_KEY], 'default');
+  assert.equal(getAppThemeChoice(storage), 'system');
+  assert.ok(root.classes.has('dark'));
 });

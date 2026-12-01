@@ -82,6 +82,44 @@ export function setRuntimeLanguage(
   }
 }
 
+/**
+ * The Studio user's saved language from localStorage.userSettings (written by the language
+ * plugin of the user settings panel). 'default', blank and unreadable values give undefined.
+ */
+export function readSavedUserLanguage(rawUserSettings: string | null | undefined): string | undefined {
+  if (!rawUserSettings) {
+    return undefined;
+  }
+  try {
+    const data = JSON.parse(rawUserSettings) as { language?: unknown } | null;
+    const language = typeof data?.language === 'string' ? data.language.trim() : '';
+    return language || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Seeds an empty document language with the user's saved choice, so applyBootLanguage resolves
+ * it (or, with no configured language, keeps it as the interface language). 'default' means the
+ * browser language. Without a saved choice nothing changes. An explicit html lang always wins.
+ */
+export function seedSavedUserLanguage(
+  rawUserSettings: string | null | undefined,
+  runtimeDocument: Pick<RuntimeLanguageDocument, 'documentElement'> = document,
+  browserLanguage: string = typeof navigator !== 'undefined' ? navigator.language : '',
+): string | undefined {
+  if (runtimeDocument.documentElement.lang) {
+    return undefined;
+  }
+  const choice = readSavedUserLanguage(rawUserSettings);
+  const saved = choice === 'default' ? (browserLanguage || undefined) : choice;
+  if (saved) {
+    runtimeDocument.documentElement.lang = saved;
+  }
+  return saved;
+}
+
 export function applyBootLanguage(
   languages: readonly string[],
   runtimeDocument: RuntimeLanguageDocument = document,
