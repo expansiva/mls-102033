@@ -1,6 +1,6 @@
 /// <mls fileReference="_102033_/l2/cbe/studioDraft.test.ts" enhancement="_blank" />
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import {
   activeDraft,
   applyCollabModeNotice,
@@ -466,4 +466,51 @@ test('a mode adopted from the service worker sets the readiness: studio with a d
   assert.equal(draftReadiness(), 'ready');
   rememberCollabMode({ mode: 'production' });
   assert.equal(draftReadiness(), 'idle');
+});
+
+test('st83: the draftEnter failure notice does not catch clicks, leaves after 10 s and on the next preparing', async () => {
+  type Fake = { attrs: Record<string, string>; textContent: string; removed: boolean; style: { cssText: string }; setAttribute(n: string, v: string): void; remove(): void };
+  const made: Fake[] = [];
+  const fake = (): Fake => ({
+    attrs: {}, textContent: '', removed: false, style: { cssText: '' },
+    setAttribute(n, v) { this.attrs[n] = v; },
+    remove() { this.removed = true; },
+  });
+  const previous = globalThis.document;
+  (globalThis as { document: unknown }).document = {
+    documentElement: fake(),
+    body: { append(el: Fake) { made.push(el); } },
+    createElement: fake,
+    querySelector(sel: string) {
+      const name = sel.match(/\[([^\]]+)\]/)?.[1] ?? '';
+      return made.find((el) => name in el.attrs && !el.removed) ?? null;
+    },
+    querySelectorAll() { return []; },
+    addEventListener() { },
+  };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const origError = console.error;
+  console.error = () => undefined;
+  try {
+    const failing = modeDeps({ enterDraft: async () => ({ statusCode: 503, ok: false, error: 'DRAFT_DOWN' }) });
+    await requestModeChange('production', 'studio', failing);
+    const first = made.find((el) => 'data-draft-enter-error' in el.attrs);
+    assert.ok(first);
+    assert.equal(first.textContent, 'DRAFT_DOWN');
+    assert.match(first.style.cssText, /pointer-events:none/);
+    assert.doesNotMatch(first.style.cssText, /top:0/);
+    mock.timers.tick(10000);
+    assert.equal(first.removed, true);
+    await requestModeChange('production', 'studio', failing);
+    const second = made.filter((el) => 'data-draft-enter-error' in el.attrs)[1];
+    assert.ok(second && !second.removed);
+    const entering = requestModeChange('production', 'studio', modeDeps({ enterDraft: () => new Promise(() => undefined) }));
+    void entering;
+    await Promise.resolve();
+    assert.equal(second.removed, true);
+  } finally {
+    console.error = origError;
+    mock.timers.reset();
+    (globalThis as { document: unknown }).document = previous;
+  }
 });

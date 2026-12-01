@@ -126,6 +126,7 @@ function isCurrent(deps: RequestModeChangeDeps): boolean {
 
 function setDraftReadiness(next: DraftReadiness): number {
   if (next === 'preparing') {
+    dropDraftEnterFailure();
     readinessGen += 1;
     const stale = readyWaiters;
     readyWaiters = [];
@@ -245,7 +246,13 @@ function armDraftLevelNotice(): void {
 
 armDraftLevelNotice();
 
-/** Studio stays open on production. The text is the server `msg`, unchanged. */
+const ENTER_FAILURE_NOTICE_MS = 10000;
+
+/**
+ * Studio stays open on production, so the notice must not cover its bar or catch clicks (the nav tabs
+ * sit under it): bottom, `pointer-events:none`, gone after 10 s or when a new entry starts preparing.
+ * The text is the server `msg`, unchanged.
+ */
 function showDraftEnterFailure(message: string): void {
   const body = typeof document !== 'undefined' ? document.body : null;
   if (!body || typeof document.querySelector !== 'function') {
@@ -257,8 +264,14 @@ function showDraftEnterFailure(message: string): void {
   el.setAttribute('data-draft-enter-error', '');
   el.setAttribute('role', 'alert');
   el.textContent = message;
-  el.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:10000;padding:12px 16px;background:#5c1a1a;color:#fff;font:14px/1.4 sans-serif;';
+  el.style.cssText = 'position:fixed;left:50%;bottom:56px;transform:translateX(-50%);max-width:min(90vw,640px);z-index:10000;padding:10px 14px;background:#5c1a1a;color:#fff;font:14px/1.4 sans-serif;border-radius:4px;pointer-events:none;';
   body.append(el);
+  setTimeout(() => el.remove(), ENTER_FAILURE_NOTICE_MS);
+}
+
+function dropDraftEnterFailure(): void {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
+  document.querySelector('[data-draft-enter-error]')?.remove();
 }
 
 /** Token the shell sends with `draftEnter`: `studio.defaultDraft` when it is a slug, otherwise `user`. */
