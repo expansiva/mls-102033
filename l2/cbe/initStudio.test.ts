@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyDraftFiles, draftEntrySeedPending, rememberDraftMain } from '/_102033_/l2/cbe/studioDraftFiles.js';
 import { publishDraftL2 } from '/_102033_/l2/cbe/studioDraftL2.js';
-import { activeDraft, rememberCollabMode } from '/_102033_/l2/cbe/studioDraft.js';
+import { activeDraft, draftReadiness, rememberCollabMode, requestModeChange } from '/_102033_/l2/cbe/studioDraft.js';
 import { onStudioExit, rememberRelease } from '/_102033_/l2/cbe/studioExitReload.js';
 import {
   registerPreviewTabsFailure,
@@ -12,6 +12,7 @@ import {
 } from '/_102033_/l2/cbe/studioEditSlot.js';
 import {
   enterStudioDraft,
+  draftSlugForEntry,
   handleCollabModeMessage,
   listChangedDraftTs,
   loadProjectDefinitions,
@@ -1266,4 +1267,55 @@ test('loadProjectDefinitions creates definition models before enterStudioDraft; 
     host.restore();
     resetProjectDefinitions();
   }
+});
+
+test('st83: the draft entry waits for the draft that prepares in parallel, then gets its slug', async () => {
+  rememberCollabMode({ mode: 'production' });
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const change = requestModeChange('production', 'studio', {
+    project: 102047,
+    resolveDraft: async () => 'team-102047',
+    enterDraft: async () => enterGate,
+    sendToServiceWorker: async (message) => (
+      message.mode === 'studio' ? { mode: 'studio', project: message.project, draft: message.draft } : { mode: 'production' }
+    ),
+    reportError: (message) => { console.error(message); },
+  });
+  assert.equal(draftReadiness(), 'preparing');
+  assert.equal(activeDraft(), undefined);
+  let slug: string | undefined = 'not settled';
+  const entry = draftSlugForEntry().then((value) => { slug = value; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(slug, 'not settled');
+  releaseEnter({ statusCode: 200, ok: true, slug: 'team-102047' });
+  await change;
+  await entry;
+  assert.equal(slug, 'team-102047');
+  rememberCollabMode({ mode: 'production' });
+});
+
+test('st83: leaving while the draft prepares gives the entry no slug', async () => {
+  rememberCollabMode({ mode: 'production' });
+  let current = true;
+  let releaseEnter!: (value: { statusCode: number; ok: boolean; slug: string }) => void;
+  const enterGate = new Promise<{ statusCode: number; ok: boolean; slug: string }>((resolve) => {
+    releaseEnter = resolve;
+  });
+  const change = requestModeChange('production', 'studio', {
+    project: 102047,
+    stillCurrent: () => current,
+    resolveDraft: async () => 'team-102047',
+    enterDraft: async () => enterGate,
+    sendToServiceWorker: async () => ({ mode: 'studio', project: 102047, draft: 'team-102047' }),
+    reportError: () => undefined,
+  });
+  const entry = draftSlugForEntry();
+  current = false;
+  releaseEnter({ statusCode: 200, ok: true, slug: 'team-102047' });
+  await change;
+  assert.equal(await entry, undefined);
+  assert.equal(draftReadiness(), 'idle');
 });

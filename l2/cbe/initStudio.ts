@@ -9,7 +9,7 @@
 // LoadMonaco listener that calls initStudio() on demand.
 
 import type { StudioMls } from './global.js';
-import { activeDraft, readCollabModeNotice, rememberCollabMode, takeDraftRecreated, type DraftRecreated } from '/_102033_/l2/cbe/studioDraft.js';
+import { activeDraft, draftReadiness, readCollabModeNotice, rememberCollabMode, takeDraftRecreated, whenDraftReady, type DraftRecreated } from '/_102033_/l2/cbe/studioDraft.js';
 import { applyDraftFiles, beginDraftEntrySeed, completeDraftEntrySeed, requestDraftDiff, type DraftDiffResult } from '/_102033_/l2/cbe/studioDraftFiles.js';
 import { askPreviewTabsUpdate, dropPendingPreviewTabs, holdPreviewTabsUpdate, previewTabsReady, reportPreviewTabsFailure } from '/_102033_/l2/cbe/studioEditSlot.js';
 import { draftL2Targets, publishDraftL2 } from '/_102033_/l2/cbe/studioDraftL2.js';
@@ -47,13 +47,28 @@ function loadMonacoScript(mls: StudioMls): Promise<void> {
   return window.monacoReady;
 }
 
+/** Shows the "draft recreated" notice once, for the draft this tab holds (nothing when there is none yet). */
+function announceDraftRecreated(): void {
+  const slug = activeDraft();
+  if (!slug) return;
+  const recreated = takeDraftRecreated(slug);
+  if (recreated) showDraftRecreatedNotice(recreated);
+}
+
+/**
+ * The Studio opens before the draft is ready (st83), so `activeDraft()` is empty while it prepares.
+ * The draft entry (files, l2 compile, open tabs) waits for it here, off the path that paints the
+ * Studio. Left or failed: no slug, the entry logs that and the page stays on production.
+ */
+export async function draftSlugForEntry(): Promise<string | undefined> {
+  if (draftReadiness() === 'preparing') await whenDraftReady();
+  announceDraftRecreated();
+  return activeDraft();
+}
+
 /** Loads Monaco and initializes it. Idempotent — safe to call more than once. */
 export async function initStudio(mls: StudioMls): Promise<void> {
-  const slug = activeDraft();
-  if (slug) {
-    const recreated = takeDraftRecreated(slug);
-    if (recreated) showDraftRecreatedNotice(recreated);
-  }
+  announceDraftRecreated();
   await loadMonacoScript(mls);
   await mls.editor.InitMonaco();
 }
@@ -619,8 +634,8 @@ export async function loadProjectDefinitions(project: number): Promise<void> {
       console.info(`[initStudio] definition models ready (${created} created of ${dependencies.length + 1} project(s))`);
     }
   }
-  // `draftEnter` and `setMode('studio')` already ran; `activeDraft()` is that slug.
-  await enterStudioDraft(project, activeDraft(), {
+  // The draft prepares in parallel with the Studio: wait for `draftEnter` and `setMode('studio')`.
+  await enterStudioDraft(project, await draftSlugForEntry(), {
     applyFiles: (prj, slug, diff) => applyDraftFiles(prj, slug, undefined, diff),
     publishL2: (prj, slug, diff) => publishDraftL2(prj, slug, undefined, diff),
     changedTs: (prj, slug, diff) => listChangedDraftTs(prj, slug, diff),
