@@ -7,6 +7,7 @@ const USER_DRAFT_TOKEN = 'user';
 const message_en = {
   sessionRequired: 'Sign in to open your draft.',
   draftPreparing: 'Your draft is still being prepared.',
+  draftFailed: 'Your draft could not be prepared. Leave Studio and enter again.',
 };
 type MessageType = typeof message_en;
 const messages: Record<string, MessageType> = {
@@ -14,10 +15,12 @@ const messages: Record<string, MessageType> = {
   pt: {
     sessionRequired: 'Entre na sua conta para abrir o seu rascunho.',
     draftPreparing: 'O seu rascunho ainda está sendo preparado.',
+    draftFailed: 'Não foi possível preparar o seu rascunho. Saia e entre de novo no Studio.',
   },
   es: {
     sessionRequired: 'Inicie sesión para abrir su borrador.',
     draftPreparing: 'Su borrador todavía se está preparando.',
+    draftFailed: 'No se pudo preparar su borrador. Salga y vuelva a entrar en el Studio.',
   },
 };
 /// **collab_i18n_end**
@@ -209,7 +212,7 @@ function publishDraftReadiness(state: DraftReadiness): void {
   });
 }
 
-/** Short notice. It leaves on its own. No document: the cause goes to the console. */
+/** Short notice (preparing, or failed: its own text, never "still preparing"). It leaves on its own. No document: the cause goes to the console. */
 export function showDraftPreparingNotice(): void {
   const body = typeof document !== 'undefined' ? document.body : null;
   if (!body || typeof document.createElement !== 'function') {
@@ -220,7 +223,7 @@ export function showDraftPreparingNotice(): void {
   const el = document.createElement('div');
   el.setAttribute('data-draft-preparing', '');
   el.setAttribute('role', 'status');
-  el.textContent = draftText('draftPreparing');
+  el.textContent = draftText(draftReadiness() === 'failed' ? 'draftFailed' : 'draftPreparing');
   el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10000;padding:6px 10px;background:#333;color:#fff;font:13px/1.3 sans-serif;border-radius:4px;pointer-events:none;';
   body.append(el);
   const timer = setTimeout(() => {

@@ -791,7 +791,8 @@ test('st83: escrita durante o preparo é recusada se o rascunho falha, sem POST'
     assert.equal(sent.length, 0);
     assert.equal(draftReadiness(), 'failed');
     assert.ok(logged.some((line) => line.includes('[driverVm] setContents refused: draft failed')));
-    assert.ok(notice.texts().includes('Your draft is still being prepared.'));
+    assert.ok(notice.texts().includes('Your draft could not be prepared. Leave Studio and enter again.'));
+    assert.ok(!notice.texts().includes('Your draft is still being prepared.'));
   } finally {
     console.error = previousError;
     notice.restore();
