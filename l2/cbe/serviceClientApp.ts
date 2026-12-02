@@ -608,10 +608,15 @@ export class ServiceClientApp extends ServiceBase {
    * makes the shell remount the screen on its next render.
    *
    * Falls back to the app region host while the tab's element is not there yet: a null host would tear the tools down.
+   *
+   * A tab marked `data-studio-no-edit` (the Detail tab: a task card, a long message) holds no page. Taken as
+   * the host, the in-place editor bound to it — the task card became "the page", its clicks were captured
+   * and the selection on the real page was dropped. The app region stays the host meanwhile: hidden, so
+   * the editor only hides its overlay, and the page and its selection are there when the user comes back.
    */
   private regionHost(): HTMLElement | null {
     const active = window.collabRuntimeNav3?.activeTabElement?.();
-    if (active instanceof HTMLElement) return active;
+    if (active instanceof HTMLElement && !active.hasAttribute('data-studio-no-edit')) return active;
     return this.querySelector('[data-region-host="content"]');
   }
 

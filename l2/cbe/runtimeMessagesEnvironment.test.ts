@@ -359,3 +359,113 @@ test('st39: config inválido mantém o BFF e avisa no console', async () => {
         env.restore();
     }
 });
+
+// ---- openTaskDetailsTab: the task card in the app's Detail tab ----
+
+import { openTaskDetailsTab } from '/_102033_/l2/cbe/runtimeMessagesEnvironment.js';
+
+type FakeElement = {
+    tag: string;
+    attributes: Map<string, string>;
+    style: Record<string, string>;
+    children: FakeElement[];
+    task?: unknown;
+    message?: unknown;
+    setAttribute(name: string, value: string): void;
+    appendChild(child: FakeElement): void;
+};
+
+function fakeElement(tag: string): FakeElement {
+    return {
+        tag,
+        attributes: new Map(),
+        style: {},
+        children: [],
+        setAttribute(name, value) { this.attributes.set(name, value); },
+        appendChild(child) { this.children.push(child); },
+    };
+}
+
+function fakeShell() {
+    const opened: Array<{ id: string; title: string; element: FakeElement }> = [];
+    const tabs = new Map<string, FakeElement>();
+    const nav3 = {
+        openTab(tab: { id: string; title: string; element: unknown }) {
+            opened.push(tab as { id: string; title: string; element: FakeElement });
+            tabs.set(tab.id, tab.element as FakeElement);
+        },
+        closeTab(id: string) { tabs.delete(id); },
+    };
+    const deps = {
+        nav3,
+        createElement: (tag: string) => fakeElement(tag) as unknown as HTMLElement,
+        loadTaskInfo: async () => undefined,
+        before: () => undefined,
+        after: () => undefined,
+    };
+    return { opened, tabs, nav3, deps };
+}
+
+test('openTaskDetailsTab opens the Detail tab with the card inside a host the in-place editor skips', async () => {
+    const shell = fakeShell();
+    const task = { PK: 't1' };
+    const message = { createAt: 'm1' };
+    assert.equal(await openTaskDetailsTab('thread/m1', task, message, shell.deps), true);
+    assert.equal(shell.opened.length, 1);
+    const tab = shell.opened[0];
+    assert.equal(tab.id, 'detail');
+    assert.equal(tab.element.tag, 'service-detail-100554');
+    assert.ok(tab.element.attributes.has('data-studio-no-edit'), 'the host is marked so regionHost() skips it');
+    const info = tab.element.children[0];
+    assert.equal(info.tag, 'collab-messages-task-info-102025');
+    assert.equal(info.attributes.get('messageId'), 'thread/m1');
+    assert.equal(info.task, task);
+    assert.equal(info.message, message);
+});
+
+test('openTaskDetailsTab: open, close the tab, open again — the tab every time', async () => {
+    const shell = fakeShell();
+    for (let i = 0; i < 3; i++) {
+        assert.equal(await openTaskDetailsTab('thread/m1', { PK: 't1' }, {}, shell.deps), true);
+        assert.ok(shell.tabs.has('detail'));
+        shell.nav3.closeTab('detail');
+        assert.ok(!shell.tabs.has('detail'));
+    }
+    assert.equal(shell.opened.length, 3);
+});
+
+test('openTaskDetailsTab does not depend on which environment registered last (the service-area regression)', async () => {
+    const shell = fakeShell();
+    let serviceAreaCalls = 0;
+    // What 102020 serviceCollabMessages registers when the messages service bootstraps: it opens elsewhere.
+    setEnvironment({
+        tasks: {
+            openTaskDetails: async () => { serviceAreaCalls++; return { openLocal: false, element: undefined }; },
+        },
+    } as never);
+    try {
+        assert.equal(await openTaskDetailsTab('thread/m1', { PK: 't1' }, {}, shell.deps), true);
+        assert.equal(await openTaskDetailsTab('thread/m1', { PK: 't1' }, {}, shell.deps), true);
+        assert.equal(shell.opened.length, 2);
+        assert.equal(serviceAreaCalls, 0);
+    } finally {
+        setEnvironment({});
+    }
+});
+
+test('openTaskDetailsTab without the unified shell (no nav3) answers false and builds nothing', async () => {
+    let created = 0;
+    const result = await openTaskDetailsTab('thread/m1', {}, {}, {
+        nav3: null,
+        createElement: (tag: string) => { created++; return fakeElement(tag) as unknown as HTMLElement; },
+        loadTaskInfo: async () => undefined,
+        before: () => undefined,
+        after: () => undefined,
+    });
+    assert.equal(result, false);
+    assert.equal(created, 0);
+});
+
+test('the runtime environment opens task details through openTaskDetailsTab (one implementation)', () => {
+    assert.match(source, /openTaskDetails: async \(messageId, _taskId, task, message\) => \{\s*await openTaskDetailsTab\(messageId, task, message\);/);
+});

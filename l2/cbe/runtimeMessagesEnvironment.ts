@@ -253,6 +253,8 @@ export const runtimeDetails = {
     if (window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX}px)`).matches) return false;
     ensureAppServiceVisible();
     const host = document.createElement('service-detail-100554');
+    // Not a page: the Studio's in-place editor must not take it as the region it edits (serviceClientApp.regionHost).
+    host.setAttribute('data-studio-no-edit', '');
     host.style.display = 'block';
     host.style.height = '100%';
     host.appendChild(element);
@@ -261,6 +263,48 @@ export const runtimeDetails = {
     return true;
   },
 };
+
+/** What `openTaskDetailsTab` touches outside itself — injectable so a Node test can drive it. */
+export interface ITaskDetailsTabDeps {
+  nav3?: { openTab(tab: { id: string; title: string; element: unknown }): void } | null;
+  createElement?: (tag: string) => HTMLElement;
+  loadTaskInfo?: () => Promise<unknown>;
+  /** Shows the app pane before the tab opens, and closes the aura aside after. */
+  before?: () => void;
+  after?: () => void;
+}
+
+/**
+ * Opens a task card in the app's "Detail" tab (`nav3.openTab`), wrapped in a `service-detail` host marked
+ * `data-studio-no-edit` so the Studio's in-place editor never takes it for a page. False when there is no nav3
+ * (no unified shell): the caller shows the card some other way.
+ *
+ * EXPORTED, and called directly by Studio panels, because the GLOBAL environment is not a stable way to reach it:
+ * two environments register into the same slot — this one, and the Studio's collab-messages service
+ * (102020 serviceCollabMessages → `setEnvironment(collabEnvironment)`, which opens in the service's own detail
+ * area) — and the last to register wins. A panel going through `environment.tasks.openTaskDetails` opened the tab
+ * the first time and the service area once the messages service had bootstrapped.
+ */
+export async function openTaskDetailsTab(messageId: string, task: unknown, message: unknown, deps: ITaskDetailsTabDeps = {}): Promise<boolean> {
+  const nav3 = deps.nav3 !== undefined ? deps.nav3 : window.collabRuntimeNav3;
+  if (!nav3) return false;
+  const create = deps.createElement ?? ((tag: string) => document.createElement(tag));
+  (deps.before ?? ensureAppServiceVisible)();
+  await (deps.loadTaskInfo ?? (() => import('/_102025_/l2/collabMessagesTaskInfo.js')))();
+  const info = create('collab-messages-task-info-102025') as HTMLElement & { task?: unknown; message?: unknown };
+  info.setAttribute('messageId', messageId);
+  info.task = task;
+  info.message = message;
+  const host = create('service-detail-100554');
+  // Not a page: the Studio's in-place editor must not take it as the region it edits (serviceClientApp.regionHost).
+  host.setAttribute('data-studio-no-edit', '');
+  host.style.display = 'block';
+  host.style.height = '100%';
+  host.appendChild(info);
+  nav3.openTab({ id: 'detail', title: 'Detail', element: host });
+  (deps.after ?? closeAuraAside)();
+  return true;
+}
 
 /** Aside de projeto (ex.: 102051): traz o ambiente dele. Sem isso, o runtime aplica o seu. */
 export function projectMessagesAside(): Element | null {
@@ -295,20 +339,7 @@ export function applyRuntimeMessagesEnvironment(): void {
     },
     tasks: {
       openTaskDetails: async (messageId, _taskId, task, message) => {
-        const nav3 = window.collabRuntimeNav3;
-        if (!nav3) return { openLocal: false, element: undefined };
-        ensureAppServiceVisible();
-        await import('/_102025_/l2/collabMessagesTaskInfo.js');
-        const info = document.createElement('collab-messages-task-info-102025') as HTMLElement & { task?: unknown; message?: unknown };
-        info.setAttribute('messageId', messageId);
-        info.task = task;
-        info.message = message;
-        const host = document.createElement('service-detail-100554');
-        host.style.display = 'block';
-        host.style.height = '100%';
-        host.appendChild(info);
-        nav3.openTab({ id: 'detail', title: 'Detail', element: host });
-        closeAuraAside();
+        await openTaskDetailsTab(messageId, task, message);
         return { openLocal: false, element: undefined };
       },
     },
