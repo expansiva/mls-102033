@@ -92,6 +92,7 @@ import {
 import { nextTopBandState, type TopBandState } from '/_102033_/l2/shared/topBandScroll.js';
 import { initialMobilePane, otherMobilePane, type MobilePane } from '/_102033_/l2/shared/mobilePane.js';
 import { createSitesMenuControls } from '/_102033_/l2/cbe/sitesMenu.js';
+import { bootModeAfterLogin, libUpdateAtBoot, showLibUpdatedNotice } from '/_102033_/l2/cbe/libUpdate.js';
 import { LitElement, html } from 'lit';
 
 /** Pin number encoded in `mod-<base>#n`. The free tab, including `app`, has none. */
@@ -927,6 +928,16 @@ export class CollabAuraShell extends LitElement {
       return;
     }
     if (!stillCurrent()) return;
+    if (state.mode === 'studio') {
+      const updates = await libUpdateAtBoot();
+      if (!stillCurrent()) return;
+      if (bootModeAfterLogin('studio', updates) === 'production') {
+        showLibUpdatedNotice();
+        console.info('[aura-shell] libs updated after login: opening in production', updates);
+        await this.setMode('production');
+        return;
+      }
+    }
     if (state.mode === this.getMode()) return;
     void this.applyStudioInterface(state.mode === 'studio');
   }
