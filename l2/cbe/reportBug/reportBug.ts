@@ -10,11 +10,15 @@ import { html, LitElement, type TemplateResult } from 'lit';
 import {
   getLastSnapshot,
   buildBugMessage,
+  dataUrlToFile,
+  screenshotFileName,
   parseBugView,
+  findScreenshotAttachment,
   captureAndOpenReportBug,
   REPORT_TAB_ID,
   REPORT_VIEW_TAB_ID,
   type IBootSnapshot,
+  type IBugMessageSource,
   type IBugSnapshot,
   type IBugView,
   type IConsoleEntry,
@@ -42,6 +46,7 @@ const message_pt = {
   viewTitle: 'Visualização de bug (somente leitura)',
   viewInvalid: 'Não foi possível ler o JSON do bug.',
   viewScreenshotUnavailable: 'Print não incluído na mensagem (ver console.log de quem reportou).',
+  viewScreenshotAttached: 'Print enviado como anexo da mensagem no chat:',
   screenshot: 'Print da tela',
   noScreenshot: 'Print não capturado (permissão negada ou não suportado).',
   context: 'Contexto (mls)',
@@ -83,6 +88,7 @@ const message_en: MessageType = {
   viewTitle: 'Bug view (read-only)',
   viewInvalid: 'Could not parse the bug JSON.',
   viewScreenshotUnavailable: 'Screenshot not included in the message (see the reporter\'s console.log).',
+  viewScreenshotAttached: 'Screenshot sent as the message attachment in the chat:',
   screenshot: 'Screenshot',
   noScreenshot: 'Screenshot not captured (permission denied or not supported).',
   context: 'Context (mls)',
@@ -146,6 +152,82 @@ async function sendToThread(threadId: string, content: string): Promise<void> {
   await helper.addMessage(threadId, content);
 }
 
+/**
+ * Sends the bug text with the screenshot as the message's attachment — the same three steps the chat
+ * prompt uses (collabMessagesChat.addAttachmentMessage): create the upload, PUT the bytes to the
+ * returned URL, complete it with the message content.
+ */
+async function sendToThreadWithAttachment(threadId: string, content: string, file: File): Promise<void> {
+  await ensureMessagesEnvironment();
+  const helper = await import('/_102025_/l2/collabMessagesHelper.js');
+  const api = await import('/_102025_/l2/shared/api.js');
+  const { notifyMessageSendChange } = await import('/_102025_/l2/collabMessagesEvents.js');
+  const userId = helper.getUserId() || '';
+  if (!userId) throw new Error('Invalid user id');
+
+  const contentType = file.type || 'application/octet-stream';
+  const created = await api.msgCreateAttachmentUpload({
+    userId, threadId, fileName: file.name, contentType, sizeBytes: file.size,
+  });
+  if (!created.success || !created.response) {
+    throw new Error(created.error || 'Failed to create attachment upload');
+  }
+  const upload = created.response;
+
+  const reportUploadFailure = async (failure: 'network' | 'http', httpStatus?: number) => {
+    const report = await api.msgReportAttachmentUploadFailure({
+      userId, threadId,
+      attachmentId: upload.attachmentId,
+      storageKey: upload.storageKey,
+      fileName: file.name, contentType, sizeBytes: file.size,
+      stage: 'storage_put', failure,
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      pageOrigin: window.location.origin,
+    });
+    if (!report.success) console.error(`[reportBug] failed to report the upload failure: ${report.error}`);
+  };
+
+  let response: Response;
+  try {
+    response = await fetch(upload.uploadUrl, { method: 'PUT', headers: upload.headers, body: file });
+  } catch (err) {
+    if (navigator.onLine) await reportUploadFailure('network');
+    throw err;
+  }
+  if (!response.ok) {
+    await reportUploadFailure('http', response.status);
+    throw new Error(`Failed to upload attachment: ${file.name}`);
+  }
+
+  const completed = await api.msgCompleteAttachmentUpload({
+    userId, threadId, content,
+    attachments: [{
+      attachmentId: upload.attachmentId,
+      storageKey: upload.storageKey,
+      fileName: file.name, contentType, sizeBytes: file.size,
+    }],
+  });
+  if (!completed.success || !completed.response?.message) {
+    throw new Error(completed.error || 'Failed to complete attachment upload');
+  }
+  // Same notice helper.addMessage gives: an open chat shows the message without waiting for the sync.
+  notifyMessageSendChange({ message: completed.response.message, task: undefined, isTest: false } as any);
+}
+
+/** A signed URL for an attachment of a chat message (it expires — ask again when the image fails). */
+async function loadAttachmentUrl(source: IBugMessageSource, attachmentId: string): Promise<string> {
+  await ensureMessagesEnvironment();
+  const helper = await import('/_102025_/l2/collabMessagesHelper.js');
+  const api = await import('/_102025_/l2/shared/api.js');
+  const userId = helper.getUserId() || '';
+  if (!userId) throw new Error('Invalid user id');
+  const result = await api.msgGetAttachmentUrl({
+    userId, threadId: source.threadId, messageId: source.messageId, attachmentId,
+  });
+  if (!result.success || !result.response?.url) throw new Error(result.error || 'Failed to load attachment');
+  return result.response.url;
+}
+
 // ---------------------------------------------------------------------------
 // Tab
 // ---------------------------------------------------------------------------
@@ -158,7 +240,7 @@ export type ReportBugMode = 'capture' | 'view';
  * The app's tabs live adopted inside serviceClientApp; if another right-side service is in front the
  * tab would open hidden behind it, so the app service is brought back first.
  */
-export async function openReportBugTab(mode: ReportBugMode, json = ''): Promise<void> {
+export async function openReportBugTab(mode: ReportBugMode, json = '', source?: IBugMessageSource): Promise<void> {
   const nav = window.collabRuntimeNav3;
   if (!nav) {
     console.warn('[reportBug] collabRuntimeNav3 is not available; the report cannot open in a tab');
@@ -171,6 +253,7 @@ export async function openReportBugTab(mode: ReportBugMode, json = ''): Promise<
   if (mode === 'view') {
     panel.viewData = parseBugView(json);
     panel.viewError = !panel.viewData;
+    panel.viewSource = source;
   } else {
     panel.snapshot = getLastSnapshot();
   }
@@ -190,6 +273,8 @@ export class ReportBug extends LitElement {
     snapshot: { attribute: false },
     viewData: { attribute: false },
     viewError: { attribute: false },
+    viewSource: { attribute: false },
+    screenshotUrl: { state: true },
     description: { state: true },
     sent: { state: true },
     sending: { state: true },
@@ -204,6 +289,9 @@ export class ReportBug extends LitElement {
   declare snapshot: IBugSnapshot | undefined;
   declare viewData: IBugView | undefined;
   declare viewError: boolean;
+  declare viewSource: IBugMessageSource | undefined;
+  /** Signed URL of the screenshot attachment (view mode). */
+  declare screenshotUrl: string;
   declare description: string;
   declare sent: boolean;
   declare sending: boolean;
@@ -219,6 +307,7 @@ export class ReportBug extends LitElement {
   constructor() {
     super();
     this.viewError = false;
+    this.screenshotUrl = '';
     this.description = '';
     this.sent = false;
     this.sending = false;
@@ -241,6 +330,27 @@ export class ReportBug extends LitElement {
     this.style.height = '100%';
     this.style.overflow = 'auto';
     if (!this.viewData && this.snapshot) void this.refreshDestinations();
+    if (this.viewData && !this.screenshotUrl) void this.loadScreenshot();
+  }
+
+  private screenshotRetried = false;
+
+  /** View mode: the screenshot is the message's attachment named in the JSON. */
+  private async loadScreenshot() {
+    const attachment = findScreenshotAttachment(this.viewSource, this.viewData?.screenshotAttachment);
+    if (!attachment || !this.viewSource) return;
+    try {
+      this.screenshotUrl = await loadAttachmentUrl(this.viewSource, attachment.attachmentId);
+    } catch (error) {
+      console.warn('[reportBug] screenshot attachment unavailable', error);
+    }
+  }
+
+  /** The signed URL expired while the tab stayed open: ask for a new one, once. */
+  private onScreenshotError() {
+    if (this.screenshotRetried) return;
+    this.screenshotRetried = true;
+    void this.loadScreenshot();
   }
 
   private async refreshDestinations() {
@@ -305,7 +415,14 @@ export class ReportBug extends LitElement {
     this.sending = true;
     this.sendError = '';
     try {
-      await sendToThread(this.selectedThreadId, buildBugMessage(payload));
+      const screenshotFile = payload.screenshot
+        ? dataUrlToFile(payload.screenshot, screenshotFileName(payload.capturedAt))
+        : undefined;
+      if (screenshotFile) {
+        await sendToThreadWithAttachment(this.selectedThreadId, buildBugMessage(payload, screenshotFile.name), screenshotFile);
+      } else {
+        await sendToThread(this.selectedThreadId, buildBugMessage(payload));
+      }
       this.sent = true;
       // Sent: the report is done, the tab goes away. A failure keeps it open with the error.
       window.collabRuntimeNav3?.closeTab(REPORT_TAB_ID);
@@ -416,7 +533,12 @@ export class ReportBug extends LitElement {
         <h4>${this.msg.screenshot}</h4>
         ${s.screenshot && s.screenshot.startsWith('data:image')
           ? html`<img class="rb-screenshot" src="${s.screenshot}" alt="screenshot" />`
-          : html`<div class="rb-empty">${s.screenshot ? this.msg.viewScreenshotUnavailable : this.msg.noScreenshot}</div>`}
+          : this.screenshotUrl
+            ? html`<img class="rb-screenshot" src="${this.screenshotUrl}" alt="${s.screenshotAttachment || 'screenshot'}"
+                @error=${() => this.onScreenshotError()} />`
+          : s.screenshotAttachment
+            ? html`<div class="rb-empty">${this.msg.viewScreenshotAttached} <b>${s.screenshotAttachment}</b></div>`
+            : html`<div class="rb-empty">${s.screenshot ? this.msg.viewScreenshotUnavailable : this.msg.noScreenshot}</div>`}
       </div>
 
       <div class="rb-section">
