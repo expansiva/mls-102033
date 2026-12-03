@@ -11,6 +11,14 @@ export const ANONYMOUS_SERVICES = ['', '', '', '', '', '', '', ';_100554_service
 export const SERVICE_MESSAGES = '_102033_/l2/cbe/serviceRuntimeMessages';
 export const SERVICE_APP = '_102033_/l2/cbe/serviceClientApp';
 
+/** Knob service that opens first on studio levels 3–6. Strings only — 102033 must not import 102020. */
+export const DEFAULT_LEFT_BY_LEVEL: Record<3 | 4 | 5 | 6, string> = {
+  3: '_102020_/l2/aura/services/serviceGenome',
+  4: '_102020_/l2/aura/services/serviceBehavior',
+  5: '_102020_/l2/aura/services/serviceProject',
+  6: '_102020_/l2/aura/services/serviceExploreProjects',
+};
+
 // The runtime DECLARES the studio widgets it uses. It does not ask 100554's
 // plugin index what exists: that is what brought 16 services (411 KB never
 // mounted) into a client app.
@@ -44,36 +52,58 @@ function dropScannedStudio(csv: string): string {
   ).join(',');
 }
 
+function widgetsOf(csv: string): string[] {
+  return csv.split(',').filter(Boolean);
+}
+
+function preferFirst(csv: string, widget: string): string {
+  const items = widgetsOf(csv);
+  const at = items.indexOf(widget);
+  if (at <= 0) return csv;
+  return [widget, ...items.filter((_, index) => index !== at)].join(',');
+}
+
+function defaultLeftOf(level: number): string | undefined {
+  if (level === 3 || level === 4 || level === 5 || level === 6) return DEFAULT_LEFT_BY_LEVEL[level];
+  return undefined;
+}
+
 /**
- * Adds the runtime service pair and the declared studio widgets to a scanned
- * list, per level. Declared studio widgets sit on the RIGHT of every level
- * (after the app service), matching the previous UI.
+ * Adds the runtime services and the declared studio widgets to a scanned list, per level.
+ * Declared studio widgets sit on the RIGHT of every level (after the app service).
+ * SERVICE_MESSAGES sits on the LEFT of levels 0 and 7 only; levels 1–6 keep the scanned
+ * left (after dropScannedStudio), with the knob service of DEFAULT_LEFT_BY_LEVEL first
+ * when the scan brought it.
  *
  * BOTH toolbars need it — the content structure's nav2s and the studio header's — because they
- * drive the SAME nav3s. A toolbar without these entries strands the user: switching header
- * profile would leave no way back to the app or the messages.
+ * drive the SAME nav3s.
  *
  * Also drops the studio's own serviceCollabMessages (on the VM it points at the
  * msg.collab.codes endpoints and blanks out — ours is the messages service here) and seeds each
- * nav2's last-service memory, so a level restore lands on the pair.
+ * nav2's last-service memory, so a level restore lands on the left default (messages on 0/7,
+ * first remaining widget on 1–6). The client boot already seeded SERVICE_MESSAGES on every
+ * level, so 1–6 must overwrite that.
  */
 export function withRuntimeServices(services: string[], nav2Left?: Element | null, nav2Right?: Element | null): string[] {
   const rc = [...services];
   const declaredRight = RUNTIME_STUDIO_SERVICES.join(',');
   for (let level = 0; level <= 7; level += 1) {
     const [rawLeft = '', rawRight = ''] = (rc[level] ?? ';').split(';');
-    const left = dropScannedStudio(rawLeft);
+    const preferred = defaultLeftOf(level);
+    const left = preferred ? preferFirst(dropScannedStudio(rawLeft), preferred) : dropScannedStudio(rawLeft);
     const right = dropScannedStudio(rawRight);
-    rc[level] = `${SERVICE_MESSAGES}${left ? `,${left}` : ''};${SERVICE_APP},${declaredRight}${right ? `,${right}` : ''}`;
-    seedLastService(nav2Left, level, 'left', SERVICE_MESSAGES);
+    const withMessages = level === 0 || level === 7;
+    const leftCsv = withMessages ? `${SERVICE_MESSAGES}${left ? `,${left}` : ''}` : left;
+    rc[level] = `${leftCsv};${SERVICE_APP},${declaredRight}${right ? `,${right}` : ''}`;
+    seedLastService(nav2Left, level, 'left', withMessages ? SERVICE_MESSAGES : (widgetsOf(left)[0] ?? ''));
     seedLastService(nav2Right, level, 'right', SERVICE_APP);
   }
   return rc;
 }
 
 /**
- * The list a CLIENT session hands to nav1: the runtime pair and the declared studio widgets, and
- * nothing scanned from the plugins.
+ * The list a CLIENT session hands to nav1: SERVICE_APP and the declared studio widgets on every
+ * level, SERVICE_MESSAGES on 0 and 7, and nothing scanned from the plugins.
  *
  * nav1 downloads the code of every widget on its list, on EVERY level, to read its `details`
  * (collab-nav-1 `_mergeData`) — so whatever is on the list at boot is paid by every app visitor. The

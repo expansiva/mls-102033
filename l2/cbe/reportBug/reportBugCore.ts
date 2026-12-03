@@ -35,9 +35,27 @@ export interface IBugSnapshot {
   console: IConsoleEntry[];
   network: INetworkEntry[];
   screenshot?: string;
+  /** File name of the screenshot sent as a chat attachment (the JSON never carries the image bytes). */
+  screenshotAttachment?: string;
 }
 
 export type IBugView = IBugSnapshot & { description?: string };
+
+/** The chat message a received bug came from (sent by the rich preview's "Open" on a ```BUG block). */
+export interface IBugMessageSource {
+  threadId: string;
+  messageId: string;
+  attachments: Array<{ attachmentId: string; fileName: string; status?: string }>;
+}
+
+/** The message's attachment that holds the bug's screenshot, if it is still there (not deleted). */
+export function findScreenshotAttachment(
+  source: IBugMessageSource | undefined,
+  fileName: string | undefined,
+): { attachmentId: string; fileName: string } | undefined {
+  if (!source || !fileName || !Array.isArray(source.attachments)) return undefined;
+  return source.attachments.find((a) => a && a.fileName === fileName && a.status !== 'deleted');
+}
 
 export const REPORT_TAB_ID = 'report-bug';
 export const REPORT_VIEW_TAB_ID = 'report-bug-view';
@@ -150,8 +168,8 @@ function installShortcutListener(): void {
 function installOpenViewListener(): void {
   // Fired by collab-messages-rich-preview-text-102025 when the user clicks
   // "Open" on a ```BUG code block in the chat.
-  window.addEventListener('collab-bug-report-open', ((ev: CustomEvent<{ json?: string }>) => {
-    void openReportBugView(ev.detail?.json || '');
+  window.addEventListener('collab-bug-report-open', ((ev: CustomEvent<{ json?: string; source?: IBugMessageSource }>) => {
+    void openReportBugView(ev.detail?.json || '', ev.detail?.source);
   }) as EventListener);
 }
 
@@ -297,10 +315,10 @@ export async function captureAndOpenReportBug(): Promise<void> {
 }
 
 /** Opens a bug received in the chat, read-only, in its own tab (a draft being written stays intact). */
-export async function openReportBugView(json: string): Promise<void> {
+export async function openReportBugView(json: string, source?: IBugMessageSource): Promise<void> {
   try {
     const { openReportBugTab } = await import('/_102033_/l2/cbe/reportBug/reportBug.js');
-    await openReportBugTab('view', json);
+    await openReportBugTab('view', json, source);
   } catch (error) {
     console.error('[reportBug] open view failed', error);
   }
@@ -317,13 +335,39 @@ export async function openReportBugView(json: string): Promise<void> {
  * one, which used to cut the block in half and make it unreadable on the other side. Backticks only
  * occur inside JSON strings, so ``` is an exact escape that JSON.parse restores.
  */
-export function buildBugMessage(payload: IBugView): string {
+export function buildBugMessage(payload: IBugView, screenshotAttachment?: string): string {
   const json = JSON.stringify({
     ...payload,
     console: payload.console.slice(-CONSOLE_SEND),
-    screenshot: payload.screenshot ? `[jpeg base64 - ${payload.screenshot.length} chars - ver console.log]` : undefined,
+    // The image travels as the message's attachment; the JSON only names it.
+    screenshot: undefined,
+    screenshotAttachment,
   }, null, 2).replace(/`/gu, '\\u0060');
   return `Bug: ${payload.capturedAt} — ${payload.user}\n\`\`\`BUG\n${json}\n\`\`\``;
+}
+
+/** The attachment's file name, from the capture time (`bug-2026-11-09T12-00-00.jpg`). */
+export function screenshotFileName(capturedAt: string): string {
+  const stamp = capturedAt.slice(0, 19).replace(/[^0-9T-]/gu, '-');
+  return `bug-${stamp || 'screenshot'}.jpg`;
+}
+
+/**
+ * The captured `data:image/...;base64,` screenshot as a File for the attachment upload.
+ *
+ * Decoded by hand instead of fetch(dataUrl): a CSP connect-src without `data:` would block the fetch.
+ */
+export function dataUrlToFile(dataUrl: string, fileName: string): File | undefined {
+  const match = /^data:([^;,]+);base64,(.*)$/su.exec(dataUrl);
+  if (!match) return undefined;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], fileName, { type: match[1] });
+  } catch {
+    return undefined;
+  }
 }
 
 function str(value: unknown, fallback = '-'): string {
@@ -390,6 +434,7 @@ export function parseBugView(json: string): IBugView | undefined {
       durationMs: optNumber(n.durationMs) ?? 0,
     })),
     screenshot: optString(data.screenshot),
+    screenshotAttachment: optString(data.screenshotAttachment),
     description: optString(data.description),
   };
 }
