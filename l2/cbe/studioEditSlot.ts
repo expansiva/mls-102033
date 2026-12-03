@@ -155,6 +155,44 @@ export async function askPreviewTabsUpdate(
   else await previewTabsUpdate(project, files);
 }
 
+/** Rebuilds the open screens. The number is how many elements were remounted. */
+export type ScreensRefresh = () => Promise<number>;
+
+let screensRefresh: ScreensRefresh | null = null;
+let pendingScreensRefresh = false;
+
+/**
+ * The Studio tool announces that it can rebuild the open screens.
+ * A refresh asked before the tool loaded runs once, here. Returns the unregister.
+ */
+export function registerScreensRefresh(fn: ScreensRefresh): () => void {
+  screensRefresh = fn;
+  const pending = pendingScreensRefresh;
+  pendingScreensRefresh = false;
+  if (pending) {
+    void Promise.resolve().then(() => fn()).then(() => undefined, (err: unknown) => {
+      const detail = err instanceof Error && err.message ? err.message : String(err);
+      console.error(`[studioEditSlot] screens refresh failed: ${detail}`);
+    });
+  }
+  return () => {
+    if (screensRefresh === fn) screensRefresh = null;
+  };
+}
+
+/**
+ * Asks the tool to rebuild the open screens.
+ * With no tool yet (Studio is still loading), the ask waits and does not throw.
+ */
+export async function askScreensRefresh(): Promise<void> {
+  if (!screensRefresh) {
+    pendingScreensRefresh = true;
+    console.info('[studioEditSlot] screens refresh waits for the studio tool');
+    return;
+  }
+  await screensRefresh();
+}
+
 /** Only for tests: forget every tool, the last state and the pending tab update. */
 export function resetStudioEditSlot(): void {
   tools.clear();
@@ -162,6 +200,8 @@ export function resetStudioEditSlot(): void {
   previewTabsUpdate = null;
   pendingPreviewTabs = null;
   previewTabsFailure = null;
+  screensRefresh = null;
+  pendingScreensRefresh = false;
 }
 
 /**
