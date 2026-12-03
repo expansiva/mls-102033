@@ -58,6 +58,11 @@ interface Nav2Toolbar extends Element {
   selectServiceByWidget?: (widget: string) => boolean;
 }
 
+/** Public opener on collab-nav-1 (openService). Same local-typing style as Nav2Toolbar. */
+interface Nav1Opener extends Element {
+  openService?: (service: string, position: 'left' | 'right', level: number, args?: Record<string, string>) => unknown;
+}
+
 /**
  * Puts the runtime pair back on the nav3s — messages left, app right.
  *
@@ -67,8 +72,17 @@ interface Nav2Toolbar extends Element {
 export function showRuntimeServices(host: ParentNode): void {
   const nav2Left = host.querySelector('collab-nav-2[toolbarposition="left"]') as Nav2Toolbar | null;
   const nav2Right = host.querySelector('collab-nav-2[toolbarposition="right"]') as Nav2Toolbar | null;
-  nav2Left?.selectServiceByWidget?.(SERVICE_MESSAGES);
+  const messagesOnThisLevel = nav2Left?.selectServiceByWidget?.(SERVICE_MESSAGES);
   nav2Right?.selectServiceByWidget?.(SERVICE_APP);
+  // cm exists only on levels 0 and 7. On 1–6 the select returns false and the studio service would
+  // stay open; open messages on level 7, where the item lives. Levels 0 and 7 (true) stay as they are.
+  if (messagesOnThisLevel !== false) return;
+  const nav1 = host.querySelector('collab-nav-1') as Nav1Opener | null;
+  if (typeof nav1?.openService !== 'function') {
+    console.warn('[studio-services] collab-nav-1.openService missing — messages are not on this level and stay closed');
+    return;
+  }
+  nav1.openService(SERVICE_MESSAGES, 'left', 7);
 }
 
 let tailwindWatchInstalled = false;
