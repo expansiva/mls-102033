@@ -7,9 +7,11 @@ import {
   publishEditHost,
   registerStudioEditTool,
   askPreviewTabsUpdate,
+  askScreensRefresh,
   dropPendingPreviewTabs,
   holdPreviewTabsUpdate,
   registerPreviewTabsUpdate,
+  registerScreensRefresh,
   resetStudioEditSlot,
   type IStudioEditHost,
 } from '/_102033_/l2/cbe/studioEditSlot.js';
@@ -126,4 +128,79 @@ test('st72 s1: a production tab update forwards the flag; a plain update does no
   await askPreviewTabsUpdate(102047, ['l2/b.ts'], { production: true });
   assert.deepEqual(seen, [undefined, true]);
   stop();
+});
+
+test('st88 s2b: a screens refresh asked before the tool loads runs once when it registers', async () => {
+  resetStudioEditSlot();
+  const infos: string[] = [];
+  const origInfo = console.info;
+  console.info = (...args: unknown[]) => { infos.push(args.map((item) => String(item)).join(' ')); };
+  try {
+    await askScreensRefresh();
+    await askScreensRefresh();
+    assert.deepEqual(infos, [
+      '[studioEditSlot] screens refresh waits for the studio tool',
+      '[studioEditSlot] screens refresh waits for the studio tool',
+    ]);
+    const seen: number[] = [];
+    const stop = registerScreensRefresh(async () => {
+      seen.push(1);
+      return 2;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(seen, [1]);
+    stop();
+  } finally {
+    console.info = origInfo;
+    resetStudioEditSlot();
+  }
+});
+
+test('st88 s2b: a registered screens refresh runs immediately, and reset clears the ask', async () => {
+  resetStudioEditSlot();
+  const seen: number[] = [];
+  const stop = registerScreensRefresh(async () => {
+    seen.push(1);
+    return 1;
+  });
+  await askScreensRefresh();
+  assert.deepEqual(seen, [1]);
+  stop();
+  const origInfo = console.info;
+  console.info = () => undefined;
+  try {
+    await askScreensRefresh();
+    resetStudioEditSlot();
+    const late: number[] = [];
+    registerScreensRefresh(async () => {
+      late.push(1);
+      return 0;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(late, []);
+    await askScreensRefresh();
+    assert.deepEqual(late, [1]);
+  } finally {
+    console.info = origInfo;
+    resetStudioEditSlot();
+  }
+});
+
+test('st88 s2b: a pending screens refresh logs a failure from register', async () => {
+  resetStudioEditSlot();
+  const errors: string[] = [];
+  const origError = console.error;
+  const origInfo = console.info;
+  console.error = (...args: unknown[]) => { errors.push(args.map((item) => String(item)).join(' ')); };
+  console.info = () => undefined;
+  try {
+    await askScreensRefresh();
+    registerScreensRefresh(async () => { throw new Error('refresh broke'); });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(errors.some((line) => line.includes('[studioEditSlot] screens refresh failed:') && line.includes('refresh broke')), true);
+  } finally {
+    console.error = origError;
+    console.info = origInfo;
+    resetStudioEditSlot();
+  }
 });

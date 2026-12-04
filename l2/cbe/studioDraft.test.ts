@@ -19,6 +19,7 @@ import {
   whenDraftReady,
   type RequestModeChangeDeps,
 } from '/_102033_/l2/cbe/studioDraft.js';
+import { registerScreensRefresh, resetStudioEditSlot } from '/_102033_/l2/cbe/studioEditSlot.js';
 
 const PROJECT = 102056;
 const draftBeforeAnyReply = activeDraft();
@@ -512,5 +513,41 @@ test('st83: the draftEnter failure notice does not catch clicks, leaves after 10
     console.error = origError;
     mock.timers.reset();
     (globalThis as { document: unknown }).document = previous;
+  }
+});
+
+test('st88 s2b: a successful mode change refreshes open screens once; a service worker failure does not', async () => {
+  resetStudioEditSlot();
+  const modes: string[] = [];
+  const stop = registerScreensRefresh(async () => {
+    modes.push(modeState().mode);
+    return 0;
+  });
+  const origError = console.error;
+  const errors: string[] = [];
+  console.error = (...args: unknown[]) => { errors.push(args.map((item) => String(item)).join(' ')); };
+  try {
+    const entered = await requestModeChange('production', 'studio', modeDeps());
+    assert.deepEqual(entered, { mode: 'studio' });
+    const left = await requestModeChange('studio', 'production', modeDeps());
+    assert.deepEqual(left, { mode: 'production' });
+    assert.deepEqual(modes, ['studio', 'production']);
+
+    const failed = await requestModeChange('production', 'studio', modeDeps({
+      sendToServiceWorker: async () => 'Error: draft cache',
+    }));
+    assert.deepEqual(failed, { mode: 'production' });
+    assert.deepEqual(modes, ['studio', 'production']);
+
+    stop();
+    registerScreensRefresh(async () => { throw new Error('no paint'); });
+    const again = await requestModeChange('production', 'studio', modeDeps());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.deepEqual(again, { mode: 'studio' });
+    assert.equal(errors.some((line) => line.includes('[studioDraft] screens refresh failed:') && line.includes('no paint')), true);
+  } finally {
+    console.error = origError;
+    resetStudioEditSlot();
+    rememberCollabMode({ mode: 'production' });
   }
 });

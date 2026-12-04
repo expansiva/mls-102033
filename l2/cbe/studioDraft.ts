@@ -1,5 +1,7 @@
 /// <mls fileReference="_102033_/l2/cbe/studioDraft.ts" enhancement="_blank" />
 
+import { askScreensRefresh } from '/_102033_/l2/cbe/studioEditSlot.js';
+
 const DRAFT_SLUG = /^(team|user)-[a-z0-9_.-]{1,64}$/;
 const USER_DRAFT_TOKEN = 'user';
 
@@ -605,6 +607,9 @@ export async function requestModeChange(
     return { mode: current };
   }
   rememberCollabMode(parsed);
+  void askScreensRefresh().catch((err: unknown) => {
+    console.error('[studioDraft] screens refresh failed:', errorText(err));
+  });
   if (next === 'studio') setDraftReadiness('ready');
   return { mode: next };
 }
