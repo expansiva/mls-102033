@@ -1,0 +1,111 @@
+/// <mls fileReference="_102033_/l2/shared/onboardingHelpPanel.less" enhancement="enhancementStyle"/>
+
+collab-onboarding-help-102033 {
+  display: block;
+  box-sizing: border-box;
+  color: var(--text-primary-color, #102a43);
+
+  &[data-device="desktop"] {
+    flex: 0 0 auto;
+    align-self: flex-start;
+    position: sticky;
+    top: 0;
+    max-height: 100%;
+    overflow: auto;
+  }
+
+  &[data-device="desktop"][data-open="true"] {
+    width: 320px;
+    border-left: 1px solid #d9e2ec;
+    background: var(--bg-primary-color, #ffffff);
+  }
+
+  .help-body {
+    position: relative;
+    box-sizing: border-box;
+    padding: 1rem;
+  }
+
+  .help-steps h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1rem;
+  }
+
+  .help-steps p {
+    margin: 0 0 0.6rem;
+    line-height: 1.4;
+    white-space: pre-line;
+  }
+
+  .help-step + .help-step {
+    margin-top: 0.9rem;
+  }
+
+  .help-close {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.5rem;
+    border: 0;
+    background: transparent;
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+    color: inherit;
+  }
+
+  &[data-device="desktop"][data-open="false"] .help-handle {
+    writing-mode: vertical-rl;
+    padding: 0.75rem 0.35rem;
+    border: 1px solid #d9e2ec;
+    border-right: 0;
+    border-radius: 0.4rem 0 0 0.4rem;
+    background: var(--bg-primary-color, #ffffff);
+    color: inherit;
+    cursor: pointer;
+  }
+
+  &[data-device="mobile"][data-open="false"] {
+    position: fixed;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    z-index: 15;
+
+    .help-handle {
+      width: 2.5rem;
+      height: 2.5rem;
+      border: 1px solid #d9e2ec;
+      border-radius: 50%;
+      background: var(--bg-primary-color, #ffffff);
+      color: inherit;
+      font-size: 1.1rem;
+      cursor: pointer;
+    }
+  }
+
+  &[data-device="mobile"][data-open="true"] {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    overflow: auto;
+    background: var(--bg-primary-color, #ffffff);
+
+    .help-body {
+      min-height: 100%;
+      padding: 1.25rem 1rem 5rem;
+    }
+
+    .help-continue {
+      position: fixed;
+      left: 1rem;
+      right: 1rem;
+      bottom: 1rem;
+      padding: 0.75rem;
+      border: 0;
+      border-radius: 0.4rem;
+      background: var(--text-primary-color, #102a43);
+      color: var(--bg-primary-color, #ffffff);
+      font-size: 1rem;
+      cursor: pointer;
+    }
+  }
+}

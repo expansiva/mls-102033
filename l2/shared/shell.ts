@@ -93,6 +93,7 @@ import { nextTopBandState, type TopBandState } from '/_102033_/l2/shared/topBand
 import { initialMobilePane, otherMobilePane, type MobilePane } from '/_102033_/l2/shared/mobilePane.js';
 import { createSitesMenuControls } from '/_102033_/l2/cbe/sitesMenu.js';
 import { bootModeAfterLogin, libUpdateAtBoot, showLibUpdatedNotice } from '/_102033_/l2/cbe/libUpdate.js';
+import '/_102033_/l2/shared/onboardingHelpPanel.js';
 import { LitElement, html } from 'lit';
 
 /** Pin number encoded in `mod-<base>#n`. The free tab, including `app`, has none. */
@@ -1886,6 +1887,10 @@ export class CollabAuraShell extends LitElement {
     }
   }
 
+  private hasRouteHelp(): boolean {
+    return (this.activeRoute?.help?.length ?? 0) > 0;
+  }
+
   private async loadActiveRoute() {
     if (!this.bootConfig) {
       return;
@@ -2469,6 +2474,16 @@ export class CollabAuraShell extends LitElement {
         box-sizing: border-box;
       }
 
+      /* rt362: with onboarding help on desktop the page and the help column sit side by side. */
+      collab-aura-shell .nav3-panel-app[data-active="true"][data-help="true"] {
+        display: flex;
+      }
+
+      collab-aura-shell .nav3-panel-app[data-active="true"][data-help="true"] > [data-region-host="content"] {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
       collab-aura-shell [data-region-host="aside"] {
         height: 100%;
       }
@@ -2678,12 +2693,13 @@ export class CollabAuraShell extends LitElement {
                   </div>
                 `}
               <div class="nav3-panels">
-                <div class="nav3-panel nav3-panel-app" data-tab="app" data-active=${String(this.activeContentTabId === 'app')}>
+                <div class="nav3-panel nav3-panel-app" data-tab="app" data-active=${String(this.activeContentTabId === 'app')} data-help=${String(this.hasRouteHelp() && this.resolvedDevice !== 'mobile')}>
                   ${blockingError ? this.renderBlockingError(blockingError) : null}
                   ${!blockingError && this.routeStatusMessage
         ? html`<div class="error">${this.routeStatusMessage}</div>`
         : null}
                   ${blockingError ? null : html`<div data-region-host="content"></div>`}
+                  ${this.hasRouteHelp() ? html`<collab-onboarding-help-102033 .help=${this.activeRoute?.help ?? []} .moduleId=${this.bootConfig?.moduleId ?? ''} .languages=${this.listLanguages()} .device=${this.resolvedDevice}></collab-onboarding-help-102033>` : null}
                 </div>
                 ${this.contentTabs.map((tab) => html`
                   <div class="nav3-panel" data-tab=${tab.id} data-active=${String(this.activeContentTabId === tab.id)}></div>
