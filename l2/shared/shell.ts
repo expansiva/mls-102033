@@ -2704,8 +2704,9 @@ export class CollabAuraShell extends LitElement {
         ? html`<div class="error">${this.routeStatusMessage}</div>`
         : null}
                   ${blockingError ? null : html`<div data-region-host="content"></div>`}
-                  ${this.hasRouteHelp() ? html`<collab-onboarding-help-102033 .help=${this.activeRoute?.help ?? []} .moduleId=${this.bootConfig?.moduleId ?? ''} .languages=${this.listLanguages()} .device=${this.resolvedDevice}></collab-onboarding-help-102033>` : null}
+                  ${this.hasRouteHelp() && this.resolvedDevice !== 'mobile' ? html`<collab-onboarding-help-102033 .help=${this.activeRoute?.help ?? []} .moduleId=${this.bootConfig?.moduleId ?? ''} .languages=${this.listLanguages()} .device=${this.resolvedDevice}></collab-onboarding-help-102033>` : null}
                 </div>
+                ${this.hasRouteHelp() && this.resolvedDevice === 'mobile' && this.activeContentTabId === 'app' ? html`<collab-onboarding-help-102033 .help=${this.activeRoute?.help ?? []} .moduleId=${this.bootConfig?.moduleId ?? ''} .languages=${this.listLanguages()} .device=${this.resolvedDevice}></collab-onboarding-help-102033>` : null}
                 ${this.contentTabs.map((tab) => html`
                   <div class="nav3-panel" data-tab=${tab.id} data-active=${String(this.activeContentTabId === tab.id)}></div>
                 `)}

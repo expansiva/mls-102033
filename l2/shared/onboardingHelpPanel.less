@@ -65,10 +65,10 @@ collab-onboarding-help-102033 {
   }
 
   &[data-device="mobile"][data-open="false"] {
-    position: fixed;
+    position: absolute;
     right: 0.75rem;
     bottom: 0.75rem;
-    z-index: 15;
+    z-index: 5;
 
     .help-handle {
       width: 2.5rem;
@@ -83,9 +83,9 @@ collab-onboarding-help-102033 {
   }
 
   &[data-device="mobile"][data-open="true"] {
-    position: fixed;
+    position: absolute;
     inset: 0;
-    z-index: 30;
+    z-index: 5;
     overflow: auto;
     background: var(--bg-primary-color, #ffffff);
 
@@ -95,7 +95,7 @@ collab-onboarding-help-102033 {
     }
 
     .help-continue {
-      position: fixed;
+      position: absolute;
       left: 1rem;
       right: 1rem;
       bottom: 1rem;
