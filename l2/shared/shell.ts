@@ -2479,6 +2479,12 @@ export class CollabAuraShell extends LitElement {
         box-sizing: border-box;
       }
 
+      /* rt362: on a phone the help panel is a sibling of the page; the page gets its own stacking context so no
+         z-index of a page (its fixed footers included) can paint above the panel. */
+      collab-aura-shell .nav3-panel-app[data-help-mobile="true"] {
+        isolation: isolate;
+      }
+
       /* rt362: with onboarding help on desktop the page and the help column sit side by side. */
       collab-aura-shell .nav3-panel-app[data-active="true"][data-help="true"] {
         display: flex;
@@ -2698,7 +2704,7 @@ export class CollabAuraShell extends LitElement {
                   </div>
                 `}
               <div class="nav3-panels">
-                <div class="nav3-panel nav3-panel-app" data-tab="app" data-active=${String(this.activeContentTabId === 'app')} data-help=${String(this.hasRouteHelp() && this.resolvedDevice !== 'mobile')}>
+                <div class="nav3-panel nav3-panel-app" data-tab="app" data-active=${String(this.activeContentTabId === 'app')} data-help=${String(this.hasRouteHelp() && this.resolvedDevice !== 'mobile')} data-help-mobile=${String(this.hasRouteHelp() && this.resolvedDevice === 'mobile')}>
                   ${blockingError ? this.renderBlockingError(blockingError) : null}
                   ${!blockingError && this.routeStatusMessage
         ? html`<div class="error">${this.routeStatusMessage}</div>`
