@@ -299,3 +299,27 @@ describe('st43: o menu lateral usa a sessão já lida', { concurrency: false }, 
     });
   });
 });
+
+test('rt363: o menu do rascunho leva os mapas de língua; mapa que não é objeto de textos é descartado', async () => {
+  const { readAsideNavigation } = await asideModule;
+  const text = JSON.stringify({
+    projects: { [String(SITE)]: { modules: [{
+      moduleId: 'orders',
+      basePath: '/orders',
+      navigation: [
+        { id: 'bot', label: 'Bot', href: '/orders/bot', description: 'The bot', labels: { en: 'Bot', 'pt-BR': 'Robô' }, descriptions: { en: 'The bot', 'pt-BR': 'O robô' } },
+        { id: 'plain', label: 'Plain', href: '/orders/plain', labels: 'x', descriptions: ['y'] },
+      ],
+    }] } },
+  });
+  const env = install(text);
+  try {
+    const found = await readAsideNavigation(true, boot);
+    assert.deepEqual(found.items[0].labels, { en: 'Bot', 'pt-BR': 'Robô' });
+    assert.deepEqual(found.items[0].descriptions, { en: 'The bot', 'pt-BR': 'O robô' });
+    assert.equal('labels' in found.items[1], false);
+    assert.equal('descriptions' in found.items[1], false);
+  } finally {
+    env.restore();
+  }
+});

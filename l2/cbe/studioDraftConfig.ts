@@ -1,8 +1,8 @@
 /// <mls fileReference="_102033_/l2/cbe/studioDraftConfig.ts" enhancement="_blank" />
 
-export interface ConfigNavItem { id?: string; label?: string; href?: string; icon?: string; iconSvg?: string }
+export interface ConfigNavItem { id?: string; label?: string; href?: string; icon?: string; iconSvg?: string; labels?: unknown; descriptions?: unknown }
 
-export interface ConfigModule { moduleId?: string; basePath?: string; navigation?: ConfigNavItem[] }
+export interface ConfigModule { moduleId?: string; basePath?: string; navigation?: ConfigNavItem[]; languages?: string[] }
 
 interface DraftProjectsConfig {
   projects?: Record<string, { modules?: ConfigModule[] } | undefined>;

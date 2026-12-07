@@ -6,6 +6,8 @@ import { siteProjectFromBoot } from '/_102033_/l2/shared/siteProject.js';
 import { beginExpectedNavigationLoad, runBlockingUiAction } from '/_102033_/l2/shared/interactionRuntime.js';
 import { closeAuraAside } from '/_102033_/l2/shared/layout/aura-shell-events.js';
 import { getSessionUserStrict } from '/_102033_/l2/shared/sessionUser.js';
+import { asTextMap, menuText } from '/_102033_/l2/shared/menuText.js';
+import { listRuntimeLanguages } from '/_102033_/l2/shared/languageRuntime.js';
 import { visibleNavigation } from '/_102033_/l2/shared/navigationVisibility.js';
 
 function traceLazy(event: string, details?: Record<string, unknown>) {
@@ -49,6 +51,10 @@ function navigationFromDraftModule(moduleConfig: ConfigModule): AsideNavItem[] {
     const entry: AsideNavItem = { id, label, href };
     const extra = raw as ConfigNavItem & { description?: unknown; actors?: unknown };
     if (typeof extra.description === 'string') entry.description = extra.description;
+    const labels = asTextMap(raw.labels);
+    if (labels) entry.labels = labels;
+    const descriptions = asTextMap(raw.descriptions);
+    if (descriptions) entry.descriptions = descriptions;
     if (Array.isArray(extra.actors)) (entry as AsideNavItem & { actors: unknown[] }).actors = extra.actors;
     items.push(entry);
   }
@@ -206,6 +212,7 @@ export class AuraAside extends LitElement {
     const release = boot.navigation ?? [];
     const navigation = visibleNavigation(this.draftNavigation ?? release, this.authorities, boot.moduleId ?? '');
     const moduleLinks = this.bootConfig?.moduleLinks ?? [];
+    const languages = listRuntimeLanguages(this.bootConfig?.languages);
     return html`
       <style>
         collab-aura-aside {
@@ -340,8 +347,8 @@ export class AuraAside extends LitElement {
               ? navigation.map((item) => html`
                   <li class="${this.isItemActive(item.href) ? 'active' : ''}">
                     <a href="${item.href}" @click=${this.handleNavigate}>
-                      <strong>${item.label}</strong>
-                      ${item.description ? html`<small>${item.description}</small>` : ''}
+                      <strong>${menuText(item.labels, item.label, languages)}</strong>
+                      ${item.description ? html`<small>${menuText(item.descriptions, item.description, languages)}</small>` : ''}
                     </a>
                   </li>
                 `)
@@ -358,8 +365,8 @@ export class AuraAside extends LitElement {
                   ${moduleLinks.map((item) => html`
                     <li>
                       <a href="${item.href}" @click=${this.handleNavigate}>
-                        <strong>${item.label}</strong>
-                        ${item.description ? html`<small>${item.description}</small>` : ''}
+                        <strong>${menuText(item.labels, item.label, languages)}</strong>
+                        ${item.description ? html`<small>${menuText(item.descriptions, item.description, languages)}</small>` : ''}
                       </a>
                     </li>
                   `)}

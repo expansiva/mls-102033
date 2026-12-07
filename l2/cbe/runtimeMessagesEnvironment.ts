@@ -17,6 +17,7 @@ import { MOBILE_BREAKPOINT_PX } from '/_102033_/l2/shared/breakpoints.js';
 // brings the global Window.collabBoot declaration into every program that compiles this file
 import type { MasterFrontendBootConfig } from '/_102029_/l2/contracts/bootstrap.js';
 import { readDraftModules, type ConfigModule, type ConfigNavItem } from '/_102033_/l2/cbe/studioDraftConfig.js';
+import { asTextMap, menuText } from '/_102033_/l2/shared/menuText.js';
 import { siteProjectFromBoot } from '/_102033_/l2/shared/siteProject.js';
 
 function moduleToMenu(moduleConfig: ConfigModule, project: number): CollabProgramMenu | null {
@@ -27,7 +28,7 @@ function moduleToMenu(moduleConfig: ConfigModule, project: number): CollabProgra
     ? navigation.map((nav) => {
         const iconSvg = readMenuIconSvg(nav.iconSvg, `${moduleConfig.moduleId}/${nav.id ?? nav.href ?? ''}`);
         return {
-          title: nav.label ?? nav.id ?? nav.href ?? '',
+          title: menuText(asTextMap(nav.labels), nav.label ?? nav.id ?? nav.href ?? '', moduleConfig.languages ?? []),
           icon: typeof nav.icon === 'string' && nav.icon !== '' ? nav.icon : '',
           ...(iconSvg ? { iconSvg } : {}),
           url: nav.href ?? '',

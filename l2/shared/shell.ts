@@ -1,4 +1,5 @@
 /// <mls fileReference="_102033_/l2/shared/shell.ts" enhancement="_blank" />
+import { menuText } from '/_102033_/l2/shared/menuText.js';
 import type { MasterFrontendBootConfig } from '/_102029_/l2/contracts/bootstrap.js';
 import type {
   MasterFrontendAsideMode,
@@ -1937,7 +1938,7 @@ export class CollabAuraShell extends LitElement {
       entrypoint: activeRenderer.entrypoint,
       shouldShowLoading,
     });
-    this.routeStatusMessage = shouldShowLoading ? `Loading ${nextRoute.title}...` : '';
+    this.routeStatusMessage = shouldShowLoading ? `Loading ${menuText(nextRoute.titles, nextRoute.title, this.listLanguages())}...` : '';
 
     try {
       await this.importRegion('content');

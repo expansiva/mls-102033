@@ -19,6 +19,7 @@ import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { live } from 'lit/directives/live.js';
 import type { MasterFrontendBootConfig } from '/_102033_/l2/shared/contracts/bootstrap.js';
 import type { ProjectNavigationEntry } from '/_102029_/l2/runtimeConfigTypes.js';
+import { menuText } from '/_102033_/l2/shared/menuText.js';
 import { closeAuraAside, toggleAuraAside } from '/_102033_/l2/shared/layout/aura-shell-events.js';
 import { auraNavigate, auraNavigateFromEvent, isRegionLinkActive } from '/_102033_/l2/shared/layout/auraNavigate.js';
 import {
@@ -342,7 +343,7 @@ export abstract class AuraHeaderBase extends LitElement {
               href=${entry.href}
               data-active=${String(isRegionLinkActive(entry.href, this.currentPath, this.basePath))}
               @click=${go}
-            >${entry.label}</a>
+            >${menuText(entry.labels, entry.label, listRuntimeLanguages(this.bootConfig?.languages))}</a>
           </li>
         `)}
       </ul>
@@ -451,6 +452,12 @@ export abstract class AuraHeaderBase extends LitElement {
     return this.sessionUser?.authorities ?? [];
   }
 
+  /** Tooltip of a link: the description in the language on screen, else the label. */
+  private entryTitle(entry: ProjectNavigationEntry): string {
+    const languages = listRuntimeLanguages(this.bootConfig?.languages);
+    return entry.description ? menuText(entry.descriptions, entry.description, languages) : menuText(entry.labels, entry.label, languages);
+  }
+
   protected renderNavLinks(entries: ProjectNavigationEntry[] = this.navEntries) {
     if (entries.length === 0) {
       return nothing;
@@ -462,10 +469,10 @@ export abstract class AuraHeaderBase extends LitElement {
           <a
             class="aura-header-link"
             href=${entry.href}
-            title=${entry.description ?? entry.label}
+            title=${this.entryTitle(entry)}
             data-active=${String(isRegionLinkActive(entry.href, this.currentPath, this.basePath))}
             @click=${this.handleNavigate}
-          >${entry.label}</a>
+          >${menuText(entry.labels, entry.label, listRuntimeLanguages(this.bootConfig?.languages))}</a>
         `)}
       </nav>
     `;
