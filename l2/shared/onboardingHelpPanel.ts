@@ -1,9 +1,11 @@
 /// <mls fileReference="_102033_/l2/shared/onboardingHelpPanel.ts" enhancement="_102027_/l2/enhancementLit" />
 // The onboarding help tab (rt362): the explain steps of the page on screen, beside it (desktop) or over it (phone).
 // The text comes from the module's L2 through the route (`route.help`); the runtime only reads it.
-// Rendered in the light DOM (no Shadow DOM); the CSS is onboardingHelpPanel.less.
+// Light DOM (CollabLitElement, no Shadow DOM). The CSS is onboardingHelpPanel.less: the build injects it through
+// CollabLitElement.loadStyle, so the class must extend CollabLitElement or the styles never arrive.
 
-import { LitElement, html, nothing } from 'lit';
+import { html, nothing } from 'lit';
+import { CollabLitElement } from '/_102029_/l2/collabLitElement.js';
 import type { ProjectPageHelpStep } from '/_102029_/l2/runtimeConfigTypes.js';
 import { readSavedUserLanguage } from '/_102033_/l2/shared/languageRuntime.js';
 import {
@@ -24,7 +26,7 @@ function readStorage(key: string): string | null {
   }
 }
 
-export class OnboardingHelpPanel extends LitElement {
+export class OnboardingHelpPanel extends CollabLitElement {
   static properties = {
     help: { attribute: false },
     moduleId: { attribute: false },
@@ -39,10 +41,6 @@ export class OnboardingHelpPanel extends LitElement {
   device: 'desktop' | 'mobile' | string = 'desktop';
   open = true;
   private openFor?: string;
-
-  createRenderRoot() {
-    return this;
-  }
 
   willUpdate() {
     if (this.openFor !== this.moduleId) {

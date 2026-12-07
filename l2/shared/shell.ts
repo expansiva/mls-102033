@@ -93,7 +93,6 @@ import { nextTopBandState, type TopBandState } from '/_102033_/l2/shared/topBand
 import { initialMobilePane, otherMobilePane, type MobilePane } from '/_102033_/l2/shared/mobilePane.js';
 import { createSitesMenuControls } from '/_102033_/l2/cbe/sitesMenu.js';
 import { bootModeAfterLogin, libUpdateAtBoot, showLibUpdatedNotice } from '/_102033_/l2/cbe/libUpdate.js';
-import '/_102033_/l2/shared/onboardingHelpPanel.js';
 import { LitElement, html } from 'lit';
 
 /** Pin number encoded in `mod-<base>#n`. The free tab, including `app`, has none. */
@@ -1909,6 +1908,12 @@ export class CollabAuraShell extends LitElement {
     }
 
     this.activeRoute = nextRoute;
+    // rt362: the help tab loads only when the route has help (its base class is not needed by the other pages).
+    if (this.hasRouteHelp()) {
+      import('/_102033_/l2/shared/onboardingHelpPanel.js').catch((error: unknown) => {
+        console.error('[onboardingHelp] could not load the help tab', error instanceof Error ? error.message : String(error));
+      });
+    }
     this.contentVariantRenderer = undefined;
     // rt37: a route change always restores the top band (no-op when it was already visible,
     // e.g. desktop or the very first route load).
