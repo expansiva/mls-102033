@@ -66,6 +66,7 @@ import { siteProjectFromBoot } from '/_102033_/l2/shared/siteProject.js';
 import { MOBILE_BREAKPOINT_PX } from '/_102033_/l2/shared/breakpoints.js';
 import { describeContentPageGenomeChange } from '/_102033_/l2/shared/contentPageGenome.js';
 import { describeContentPageDeviceChange } from '/_102033_/l2/shared/contentPageDevice.js';
+import { matchesTabQuery, splitTabs, tabBarLayout, tabOverflowLabels, type TabBarLayout } from '/_102033_/l2/shared/nav3TabsOverflow.js';
 import { NAV3_TAB_CHANGE_EVENT, activeTabHost, tabChanged, type IAnnouncedTab, type INav3TabChange } from '/_102033_/l2/shared/nav3ActiveTab.js';
 import { onStudioExit, readCollabReleaseId, rememberRelease } from '/_102033_/l2/cbe/studioExitReload.js';
 import { enterStudioTheme, leaveStudioTheme } from '/_102033_/l2/cbe/studioTheme.js';
@@ -251,6 +252,9 @@ export class CollabAuraShell extends LitElement {
     contentTabs: { state: true },
     activeContentTabId: { state: true },
     appTabOpen: { state: true },
+    tabBarFit: { state: true },
+    tabsMenuOpen: { state: true },
+    tabsMenuQuery: { state: true },
   };
 
   declare bootConfig?: MasterFrontendBootConfig;
@@ -289,6 +293,12 @@ export class CollabAuraShell extends LitElement {
   declare contentTabs: Array<{ id: string; title: string; element: HTMLElement; closable: boolean }>;
   declare activeContentTabId: string;
   appTabOpen = true;
+  /** How the tab bar fits its tabs (measured): every tab, the first N plus a "+N" menu, or the single picker. */
+  tabBarFit: TabBarLayout = { mode: 'bar', capacity: Number.MAX_SAFE_INTEGER };
+  tabsMenuOpen = false;
+  tabsMenuQuery = '';
+  private tabBarObserver: ResizeObserver | undefined;
+  private observedTabBar: Element | undefined;
   /** The tab on screen as last announced with NAV3_TAB_CHANGE_EVENT. */
   private announcedTab: IAnnouncedTab<HTMLElement> | null = null;
   // ── Progressive upgrade to the on.collab.codes structure (option C final):
@@ -447,6 +457,10 @@ export class CollabAuraShell extends LitElement {
     navigator.serviceWorker?.removeEventListener('message', this.handleServiceWorkerMode);
     this.unsubscribeInteraction?.();
     this.topBandScrollHost?.removeEventListener('scroll', this.handleTopBandScroll, true);
+    this.tabBarObserver?.disconnect();
+    this.tabBarObserver = undefined;
+    this.observedTabBar = undefined;
+    this.closeTabsMenu();
     // No shell, no app to follow: the Collab chrome goes back to its own colors.
     syncCollabChromeMark(true);
     super.disconnectedCallback();
@@ -1560,6 +1574,151 @@ export class CollabAuraShell extends LitElement {
     void this.loadActiveRoute();
   }
 
+  /** Every open tab in bar order: the app tab first, then the content tabs. */
+  private tabEntries(): Array<{ id: string; label: string; closable: boolean }> {
+    return [
+      ...(this.appTabOpen ? [{ id: 'app', label: contentTabLabel(this.bootConfig?.pageTitle ?? 'App', 'app'), closable: true }] : []),
+      ...this.contentTabs.map((tab) => ({ id: tab.id, label: contentTabLabel(tab.title, tab.id), closable: tab.closable })),
+    ];
+  }
+
+  /** The app tab always closes; a content tab shows its pin or close mark when closable. */
+  private renderTabClose(entry: { id: string; closable: boolean }) {
+    if (entry.id !== 'app') return entry.closable ? this.renderTabMark(entry.id) : null;
+    return html`<span class="nav3-tab-close" data-pinned="false" title=${contentTabMarkTitle('app', document.documentElement?.lang ?? 'en')} @click=${(event: Event) => { event.stopPropagation(); this.closeContentTab('app'); }}>×</span>`;
+  }
+
+  /**
+   * The content tab bar. The tab on screen always shows its name; the others share the space down to a clickable
+   * minimum and the rest go to a "+N" menu at the end. On a phone, or when not even one other tab fits, the bar is a
+   * single picker with the active tab's name that lists every tab. The bar never scrolls sideways.
+   */
+  private renderContentTabBar() {
+    const entries = this.tabEntries();
+    const labels = tabOverflowLabels(document.documentElement?.lang ?? 'en');
+    if (this.tabBarFit.mode === 'single' && entries.length > 1) {
+      const active = entries.find((entry) => entry.id === this.activeContentTabId) ?? entries[0];
+      return html`
+        <div class="nav3-tabs" role="tablist" data-shell-tabbar data-mode="single">
+          <button class="nav3-tab-select" aria-haspopup="menu" aria-expanded=${String(this.tabsMenuOpen)} title=${labels.tabs} @click=${this.toggleTabsMenu}>
+            ${this.renderTabLabel(active.label)}
+            <span class="nav3-tab-count">${entries.length}</span>
+            <span class="nav3-tab-caret" aria-hidden="true">▾</span>
+          </button>
+          ${this.tabsMenuOpen ? this.renderTabsMenu(entries, labels) : null}
+        </div>`;
+    }
+    const capacity = this.tabBarFit.mode === 'bar' ? this.tabBarFit.capacity : entries.length;
+    const split = splitTabs(entries.map((entry) => entry.id), this.activeContentTabId, capacity);
+    const shown = entries.filter((entry) => split.visible.includes(entry.id));
+    const rest = entries.filter((entry) => split.hidden.includes(entry.id));
+    return html`
+      <div class="nav3-tabs" role="tablist" data-shell-tabbar data-mode="bar">
+        ${shown.map((entry) => html`
+          <button class="nav3-tab" role="tab" data-active=${String(this.activeContentTabId === entry.id)} @click=${() => this.activateContentTab(entry.id)}>
+            ${this.renderTabLabel(entry.label)}
+            ${this.renderTabClose(entry)}
+          </button>
+        `)}
+        ${rest.length
+          ? html`<button class="nav3-tab-more" aria-haspopup="menu" aria-expanded=${String(this.tabsMenuOpen)} title=${labels.more} @click=${this.toggleTabsMenu}>
+              <span aria-hidden="true">▾</span><span class="nav3-tab-count">+${rest.length}</span>
+            </button>`
+          : null}
+        ${this.tabsMenuOpen && rest.length ? this.renderTabsMenu(rest, labels) : null}
+      </div>`;
+  }
+
+  /** The menu of tabs: the ones off the bar ("+N"), or every tab (single picker). Search past a handful of tabs. */
+  private renderTabsMenu(entries: Array<{ id: string; label: string; closable: boolean }>, labels: { search: string; none: string }) {
+    const items = entries.filter((entry) => matchesTabQuery(entry.label, this.tabsMenuQuery));
+    return html`
+      <div class="nav3-tabs-menu" role="menu">
+        ${entries.length > 5
+          ? html`<input class="nav3-tabs-search" type="search" placeholder=${labels.search} .value=${this.tabsMenuQuery}
+              @input=${(event: Event) => { this.tabsMenuQuery = (event.target as HTMLInputElement).value; }}>`
+          : null}
+        ${items.length
+          ? items.map((entry) => html`
+            <div class="nav3-tabs-item" role="menuitem" data-active=${String(this.activeContentTabId === entry.id)} @click=${() => this.pickTabFromMenu(entry.id)}>
+              ${this.renderTabLabel(entry.label)}
+              ${this.renderTabClose(entry)}
+            </div>`)
+          : html`<div class="nav3-tabs-empty">${labels.none}</div>`}
+      </div>`;
+  }
+
+  private readonly toggleTabsMenu = (): void => {
+    if (this.tabsMenuOpen) {
+      this.closeTabsMenu();
+      return;
+    }
+    this.tabsMenuOpen = true;
+    this.tabsMenuQuery = '';
+    window.addEventListener('pointerdown', this.handleTabsMenuOutside, true);
+    window.addEventListener('keydown', this.handleTabsMenuKey, true);
+    void this.updateComplete.then(() => document.querySelector<HTMLInputElement>('[data-shell-tabbar] .nav3-tabs-search')?.focus());
+  };
+
+  private closeTabsMenu(): void {
+    window.removeEventListener('pointerdown', this.handleTabsMenuOutside, true);
+    window.removeEventListener('keydown', this.handleTabsMenuKey, true);
+    if (!this.tabsMenuOpen) return;
+    this.tabsMenuOpen = false;
+    this.tabsMenuQuery = '';
+  }
+
+  private pickTabFromMenu(id: string): void {
+    this.closeTabsMenu();
+    this.activateContentTab(id);
+  }
+
+  /** A press outside the menu and its button closes it; the button toggles by itself. */
+  private readonly handleTabsMenuOutside = (event: Event): void => {
+    const target = event.target;
+    if (target instanceof Element && target.closest('.nav3-tabs-menu, .nav3-tab-more, .nav3-tab-select')) return;
+    this.closeTabsMenu();
+  };
+
+  private readonly handleTabsMenuKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    this.closeTabsMenu();
+  };
+
+  /**
+   * Measures the bar and the active tab and decides how many tabs it shows (nav3TabsOverflow). Runs after every
+   * render and on the bar's resize; it only changes state when the decision changes, so it settles in one pass.
+   * The bar is found by its mark: the content region can be adopted elsewhere, out of this element.
+   */
+  private syncTabBarFit(): void {
+    const bar = document.querySelector<HTMLElement>('[data-shell-tabbar]');
+    if (!bar) return;
+    if (bar !== this.observedTabBar && typeof ResizeObserver === 'function') {
+      this.tabBarObserver?.disconnect();
+      this.tabBarObserver = new ResizeObserver(() => this.syncTabBarFit());
+      this.tabBarObserver.observe(bar);
+      this.observedTabBar = bar;
+    }
+    const active = bar.querySelector<HTMLElement>('.nav3-tab[data-active="true"]');
+    const others = this.tabEntries().filter((entry) => entry.id !== this.activeContentTabId).length;
+    const next = tabBarLayout({
+      barWidth: bar.clientWidth,
+      activeWidth: active?.offsetWidth ?? 0,
+      others,
+      mobile: this.resolvedDevice === 'mobile',
+    });
+    const same = next.mode === this.tabBarFit.mode
+      && (next.mode === 'single' || (this.tabBarFit.mode === 'bar' && next.capacity === this.tabBarFit.capacity));
+    if (!same) this.tabBarFit = next;
+    if (this.tabsMenuOpen && next.mode === 'bar' && next.capacity >= others) this.closeTabsMenu();
+  }
+
+  /** The tab's name: cut with an ellipsis when long, the whole name as the tooltip. */
+  private renderTabLabel(label: string) {
+    return html`<span class="nav3-tab-label" title=${label}>${label}</span>`;
+  }
+
   private renderTabMark(id: string) {
     const language = document.documentElement?.lang ?? 'en';
     const pinned = contentTabMarkAction(id) === 'unpin';
@@ -2132,6 +2291,7 @@ export class CollabAuraShell extends LitElement {
     this.syncStructureLayout();
     this.scheduleRegionMsizeSync();
     this.syncContentTabPanels();
+    this.syncTabBarFit();
     this.announceActiveTab();
     // Redundant trigger: the connectedCallback timer can be lost across early
     // shell remounts (observed on some boots) — the attempted/mls guards make
@@ -2421,6 +2581,9 @@ export class CollabAuraShell extends LitElement {
         padding: 0 8px;
         background: var(--collab-nav-bg-2, #e8e4da);
         border-bottom: 1px solid #d9e2ec;
+        /* The tabs that do not fit go to the "+N" menu (renderContentTabBar): the bar never scrolls. */
+        position: relative;
+        overflow: visible;
       }
 
       collab-aura-shell .nav3-tab {
@@ -2438,7 +2601,29 @@ export class CollabAuraShell extends LitElement {
         white-space: nowrap;
       }
 
+      /*
+       * A long name (a module, a page title) is cut with an ellipsis; the whole name is the label's tooltip.
+       * Every tab starts from the same basis (0) and grows up to its own name: when space is short they share it
+       * equally, a short name keeps its natural width and hands the rest to the others. No tab goes below a
+       * width that still shows a few letters and the close mark.
+       */
+      collab-aura-shell .nav3-tab {
+        flex: 1 1 0;
+        max-width: max-content;
+        min-width: 84px;
+      }
+
+      collab-aura-shell .nav3-tab-label {
+        max-width: 220px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* The tab on screen never shrinks: with many tabs open, the others share what is left. */
       collab-aura-shell .nav3-tab[data-active="true"] {
+        flex: 0 0 auto;
         background: var(--collab-nav-bg-3, #fffdfa);
         color: var(--collab-nav-color-active, #102a43);
         font-weight: 600;
@@ -2458,6 +2643,119 @@ export class CollabAuraShell extends LitElement {
 
       collab-aura-shell .nav3-tab-close:hover {
         opacity: 1;
+      }
+
+      collab-aura-shell .nav3-tab-more,
+      collab-aura-shell .nav3-tab-select {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        padding: 0 10px;
+        border: none;
+        border-radius: 6px 6px 0 0;
+        background: transparent;
+        color: var(--collab-nav-color, #52606d);
+        font: inherit;
+        font-size: 0.85rem;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex: 0 0 auto;
+      }
+
+      collab-aura-shell .nav3-tab-more:hover,
+      collab-aura-shell .nav3-tab-more[aria-expanded="true"] {
+        background: rgba(127, 127, 127, 0.18);
+      }
+
+      /* Phone or no room: the bar is one picker with the active tab's name. */
+      collab-aura-shell .nav3-tab-select {
+        flex: 1 1 auto;
+        min-width: 0;
+        background: var(--collab-nav-bg-3, #fffdfa);
+        color: var(--collab-nav-color-active, #102a43);
+      }
+
+      collab-aura-shell .nav3-tab-select .nav3-tab-label {
+        flex: 1 1 auto;
+        max-width: none;
+        text-align: left;
+      }
+
+      collab-aura-shell .nav3-tab-count {
+        padding: 0 6px;
+        border-radius: 8px;
+        background: rgba(127, 127, 127, 0.22);
+        font-size: 0.72rem;
+        font-weight: 500;
+      }
+
+      collab-aura-shell .nav3-tabs-menu {
+        position: absolute;
+        top: 100%;
+        right: 8px;
+        z-index: 1000;
+        width: 260px;
+        max-width: calc(100% - 16px);
+        max-height: min(60vh, 420px);
+        overflow-y: auto;
+        padding: 6px;
+        border: 1px solid rgba(127, 127, 127, 0.3);
+        border-radius: 8px;
+        background: var(--collab-nav-bg-3, #fffdfa);
+        color: var(--collab-nav-color-active, #102a43);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      }
+
+      collab-aura-shell .nav3-tabs[data-mode="single"] .nav3-tabs-menu {
+        left: 8px;
+        right: 8px;
+        width: auto;
+        max-width: none;
+      }
+
+      collab-aura-shell .nav3-tabs-search {
+        width: 100%;
+        box-sizing: border-box;
+        margin-bottom: 4px;
+        padding: 5px 8px;
+        border: 1px solid rgba(127, 127, 127, 0.35);
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 0.8rem;
+      }
+
+      collab-aura-shell .nav3-tabs-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+
+      collab-aura-shell .nav3-tabs-item:hover {
+        background: rgba(127, 127, 127, 0.15);
+      }
+
+      collab-aura-shell .nav3-tabs-item[data-active="true"] {
+        font-weight: 600;
+        background: rgba(127, 127, 127, 0.22);
+      }
+
+      collab-aura-shell .nav3-tabs-item .nav3-tab-label {
+        max-width: none;
+      }
+
+      collab-aura-shell .nav3-tabs-empty {
+        padding: 6px 8px;
+        font-size: 0.8rem;
+        opacity: 0.7;
       }
 
       collab-aura-shell .nav3-panels {
@@ -2688,21 +2986,7 @@ export class CollabAuraShell extends LitElement {
               ${this.isEmbedded
         ? null
         : html`
-                  <div class="nav3-tabs" role="tablist">
-                    ${this.appTabOpen
-            ? html`
-                    <button class="nav3-tab" role="tab" data-active=${String(this.activeContentTabId === 'app')} @click=${() => this.activateContentTab('app')}>
-                      ${contentTabLabel(this.bootConfig?.pageTitle ?? 'App', 'app')}
-                      <span class="nav3-tab-close" data-pinned="false" title=${contentTabMarkTitle('app', document.documentElement?.lang ?? 'en')} @click=${(event: Event) => { event.stopPropagation(); this.closeContentTab('app'); }}>×</span>
-                    </button>`
-            : null}
-                    ${this.contentTabs.map((tab) => html`
-                      <button class="nav3-tab" role="tab" data-active=${String(this.activeContentTabId === tab.id)} @click=${() => this.activateContentTab(tab.id)}>
-                        ${contentTabLabel(tab.title, tab.id)}
-                        ${tab.closable ? this.renderTabMark(tab.id) : null}
-                      </button>
-                    `)}
-                  </div>
+                  ${this.renderContentTabBar()}
                 `}
               <div class="nav3-panels">
                 <div class="nav3-panel nav3-panel-app" data-tab="app" data-active=${String(this.activeContentTabId === 'app')} data-help=${String(this.hasRouteHelp() && this.resolvedDevice !== 'mobile')} data-help-mobile=${String(this.hasRouteHelp() && this.resolvedDevice === 'mobile')}>
