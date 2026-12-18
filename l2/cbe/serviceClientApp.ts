@@ -21,6 +21,10 @@ import { siteProjectFromBoot } from '/_102033_/l2/shared/siteProject.js';
 import { captureAndOpenReportBug } from '/_102033_/l2/cbe/reportBug/reportBugCore.js';
 // Installs Ctrl+Shift+P at load; the comments mode itself loads only when entered.
 import { togglePinTagMode } from '/_102033_/l2/cbe/pinTag/pinTagCore.js';
+// Only the menu text loads here; the page state window loads when opened.
+import { pageStateMenuText, togglePageStateWindow } from '/_102033_/l2/cbe/pageState/pageStateCore.js';
+// Only the menu text loads here; the "about this page" window loads when opened.
+import { pageAboutMenuText, togglePageAboutWindow } from '/_102033_/l2/cbe/pageAbout/pageAboutCore.js';
 import { NAV3_TAB_CHANGE_EVENT } from '/_102033_/l2/shared/nav3ActiveTab.js';
 
 function pinMenuText(): string {
@@ -474,6 +478,12 @@ export class ServiceClientApp extends ServiceBase {
       pinTag: {
         get text() { return pinTagMenuText(); },
       },
+      pageState: {
+        get text() { return pageStateMenuText(); },
+      },
+      pageAbout: {
+        get text() { return pageAboutMenuText(); },
+      },
     },
     tabs: undefined,
     tools: {},
@@ -485,6 +495,14 @@ export class ServiceClientApp extends ServiceBase {
       }
       if (value === 'pinTag') {
         void togglePinTagMode();
+        return;
+      }
+      if (value === 'pageState') {
+        void togglePageStateWindow();
+        return;
+      }
+      if (value === 'pageAbout') {
+        void togglePageAboutWindow();
         return;
       }
       if (value !== 'pin') return;
